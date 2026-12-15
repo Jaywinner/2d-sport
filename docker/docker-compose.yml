@@ -1,0 +1,55 @@
+# Single-host deployment: API, worker and dashboard on one machine with one
+# persistent volume. Suitable for a free always-on VM (see docs/DEPLOYMENT.md).
+#
+#   cp .env.example .env      # fill in ADMIN_PASSWORD, BACKEND_API_TOKEN, R2_*
+#   docker compose -f docker/docker-compose.yml up -d --build
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: football-story-studio:local
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+    env_file: ../.env
+    environment:
+      APP_ENV: production
+    volumes:
+      - studio-data:/data
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  worker:
+    image: football-story-studio:local
+    command: ["python", "-m", "app.worker"]
+    env_file: ../.env
+    environment:
+      APP_ENV: production
+    volumes:
+      - studio-data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    # A render is CPU heavy; keep one worker per host unless you know otherwise.
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    image: football-story-web:local
+    # The dashboard reads BACKEND_API_TOKEN from the same .env file the API uses,
+    # so the two values cannot drift apart.
+    env_file: ../.env
+    environment:
+      BACKEND_URL: http://api:8000
+      NODE_ENV: production
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  studio-data:

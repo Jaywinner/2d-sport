@@ -1,0 +1,342 @@
+"""Illustration generation with mandatory inspection, scoring and regeneration.
+
+Rules enforced here (not in the UI):
+* no illustration enters a video without an inspection record;
+* a critical defect rejects the image even when the score is above the threshold;
+* at most ``MAX_IMAGE_ATTEMPTS`` attempts per scene, each rejection recorded with
+  its reason, and the next prompt includes that feedback;
+* after the last failed attempt the scene is BLOCKED and a human must act;
+* manual approval of a critically defective image requires an explicit override.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import uuid
+from typing import Any
+
+from PIL import Image
+
+from .. import assets
+from ..art import build_illustration_prompt, inspection_prompt
+from ..providers.base import ProviderError
+from ..schemas import IMAGE_INSPECTION_SCHEMA, ImageInspection, StoryboardDoc
+from ..security import iso
+from .content import update_scene_qa_status
+from .context import StageContext
+
+
+class SceneBlocked(RuntimeError):
+    def __init__(self, scene_id: str, message: str) -> None:
+        super().__init__(message)
+        self.scene_id = scene_id
+
+
+def approved_illustration(ctx: StageContext, scene_id: str) -> dict[str, Any] | None:
+    row = ctx.conn.execute(
+        "SELECT * FROM illustrations WHERE episode_id=? AND scene_id=? "
+        "AND status IN ('APPROVED','MANUAL_APPROVED') ORDER BY created_at DESC LIMIT 1",
+        (ctx.episode_id, scene_id),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def scene_attempts(ctx: StageContext, scene_id: str) -> int:
+    row = ctx.conn.execute(
+        "SELECT COUNT(*) AS n FROM illustrations WHERE episode_id=? AND scene_id=? "
+        "AND correction_round=?",
+        (ctx.episode_id, scene_id, ctx.correction_round),
+    ).fetchone()
+    return int(row["n"] or 0)
+
+
+def last_rejection_feedback(ctx: StageContext, scene_id: str) -> str | None:
+    row = ctx.conn.execute(
+        "SELECT feedback FROM illustrations WHERE episode_id=? AND scene_id=? "
+        "ORDER BY attempt DESC LIMIT 1",
+        (ctx.episode_id, scene_id),
+    ).fetchone()
+    return row["feedback"] if row and row["feedback"] else None
+
+
+def _normalise_inspection(raw: dict[str, Any], threshold: float) -> ImageInspection:
+    inspection = ImageInspection.model_validate(raw)
+    score = inspection.score
+    computed = round(
+        score.scene_accuracy
+        + score.composition
+        + score.character_consistency
+        + score.illustration_quality
+        + score.art_direction
+        + score.technical,
+        2,
+    )
+    # Trust our own arithmetic over the model's: a model must not be able to pass
+    # an image by mislabelling its own subscores.
+    inspection.score.total = computed
+    inspection.passed = bool(inspection.passed) and computed >= threshold and not inspection.critical_defects
+    return inspection
+
+
+def inspect_and_record(
+    ctx: StageContext,
+    *,
+    illustration_id: str,
+    scene: dict[str, Any],
+    image_bytes: bytes,
+    mime_type: str,
+) -> ImageInspection:
+    attempts = 0
+    while True:
+        attempts += 1
+        try:
+            raw = ctx.providers.vision.inspect_image(
+                image_bytes,
+                mime_type=mime_type,
+                prompt=inspection_prompt(scene),
+                schema=IMAGE_INSPECTION_SCHEMA,
+            )
+            break
+        except ProviderError:
+            if attempts >= 3:
+                raise
+            ctx.log("Vision inspection failed, retrying", level="warn", data={"attempt": attempts})
+    inspection = _normalise_inspection(raw, ctx.settings.image_score_threshold)
+    ctx.conn.execute(
+        "UPDATE illustrations SET score=?, breakdown=?, feedback=?, critical_defects=? WHERE id=?",
+        (
+            inspection.score.total,
+            json.dumps(inspection.score.model_dump()),
+            inspection.feedback or inspection.summary,
+            json.dumps(inspection.critical_defects),
+            illustration_id,
+        ),
+    )
+    return inspection
+
+
+def generate_scene_illustration(ctx: StageContext, scene: dict[str, Any]) -> dict[str, Any]:
+    scene_id = scene["scene_id"]
+    existing = approved_illustration(ctx, scene_id)
+    if existing:
+        return existing
+
+    threshold = ctx.settings.image_score_threshold
+    max_attempts = ctx.settings.max_image_attempts
+    attempts_done = scene_attempts(ctx, scene_id)
+    feedback = last_rejection_feedback(ctx, scene_id)
+
+    while attempts_done < max_attempts:
+        attempt = attempts_done + 1
+        prompt = build_illustration_prompt(
+            scene, feedback=feedback, attempt=attempt, reference_notes=None
+        )
+        ctx.log(
+            f"Generating illustration for {scene_id} (attempt {attempt}/{max_attempts})",
+            data={"scene_id": scene_id, "attempt": attempt},
+        )
+        image = ctx.providers.image.generate(
+            prompt,
+            aspect_ratio="16:9",
+            negative_prompt=None,
+            scene_meta={
+                "scene_id": scene_id,
+                "attempt": attempt,
+                "visual": scene.get("visual_description", ""),
+                "motif": scene.get("background"),
+            },
+        )
+        illustration_id = uuid.uuid4().hex
+        filename = f"{scene_id}_attempt{attempt}.png"
+        key = assets.save_bytes(
+            ctx.conn,
+            ctx.episode_id,
+            "illustration",
+            filename,
+            image.data,
+            content_type=image.mime_type,
+        )
+        width = height = None
+        try:
+            with Image.open(io.BytesIO(image.data)) as pil:
+                width, height = pil.size
+        except Exception:  # pragma: no cover - provider returned non-image bytes
+            pass
+
+        ctx.conn.execute(
+            """INSERT INTO illustrations(id, episode_id, scene_id, attempt, correction_round,
+                prompt, characters, storage_key, width, height, mime_type, size_bytes, status,
+                provider, model, created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                illustration_id,
+                ctx.episode_id,
+                scene_id,
+                attempt,
+                ctx.correction_round,
+                prompt,
+                json.dumps(scene.get("characters") or []),
+                key,
+                width,
+                height,
+                image.mime_type,
+                len(image.data),
+                "GENERATED",
+                image.provider,
+                image.model,
+                iso(),
+            ),
+        )
+
+        inspection = inspect_and_record(
+            ctx,
+            illustration_id=illustration_id,
+            scene=scene,
+            image_bytes=image.data,
+            mime_type=image.mime_type,
+        )
+
+        if inspection.passed:
+            ctx.conn.execute(
+                "UPDATE illustrations SET status='APPROVED' WHERE id=?", (illustration_id,)
+            )
+            update_scene_qa_status(ctx, scene_id, "APPROVED")
+            ctx.log(
+                f"Illustration approved for {scene_id}",
+                data={
+                    "scene_id": scene_id,
+                    "score": inspection.score.total,
+                    "attempt": attempt,
+                    "critical_defects": inspection.critical_defects,
+                },
+            )
+            return dict(
+                ctx.conn.execute(
+                    "SELECT * FROM illustrations WHERE id=?", (illustration_id,)
+                ).fetchone()
+            )
+
+        ctx.conn.execute(
+            "UPDATE illustrations SET status='REJECTED' WHERE id=?", (illustration_id,)
+        )
+        feedback = inspection.feedback or inspection.summary
+        ctx.log(
+            f"Illustration rejected for {scene_id}",
+            level="warn",
+            data={
+                "scene_id": scene_id,
+                "score": inspection.score.total,
+                "critical_defects": inspection.critical_defects,
+                "feedback": feedback,
+            },
+        )
+        attempts_done = attempt
+
+    ctx.conn.execute(
+        "UPDATE illustrations SET status='BLOCKED' WHERE episode_id=? AND scene_id=? "
+        "AND status='REJECTED'",
+        (ctx.episode_id, scene_id),
+    )
+    update_scene_qa_status(ctx, scene_id, "BLOCKED")
+    raise SceneBlocked(
+        scene_id,
+        f"Scene {scene_id} failed illustration inspection after {max_attempts} attempts. "
+        "Human review required: approve an existing attempt or request regeneration.",
+    )
+
+
+def run_illustrations(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str, Any]:
+    scenes = [scene.model_dump() for scene in storyboard.scenes]
+    ctx.enter("GENERATING_IMAGES", f"{len(scenes)} scenes to illustrate")
+    results: list[dict[str, Any]] = []
+    blocked: list[str] = []
+
+    for index, scene in enumerate(scenes):
+        ctx.heartbeat()
+        ctx.set_progress(index / max(1, len(scenes)), f"Scene {scene['scene_id']} of {len(scenes)}")
+        try:
+            illustration = generate_scene_illustration(ctx, scene)
+            results.append(illustration)
+        except SceneBlocked as exc:
+            blocked.append(exc.scene_id)
+            ctx.log(str(exc), level="error", data={"scene_id": exc.scene_id})
+
+    approved = len(results)
+    ctx.log(
+        "Illustration pass finished",
+        level="warn" if blocked else "info",
+        data={"approved": approved, "blocked": blocked, "total": len(scenes)},
+    )
+    if blocked:
+        raise SceneBlocked(
+            blocked[0],
+            f"{len(blocked)} scene(s) blocked pending human review: {', '.join(blocked)}",
+        )
+    ctx.set_progress(1.0, f"{approved}/{len(scenes)} illustrations approved")
+    return {"approved": approved, "total": len(scenes)}
+
+
+def image_qa_summary(ctx: StageContext) -> dict[str, Any]:
+    rows = ctx.conn.execute(
+        "SELECT scene_id, attempt, status, score, critical_defects, feedback, storage_key "
+        "FROM illustrations WHERE episode_id=? ORDER BY scene_id, attempt",
+        (ctx.episode_id,),
+    ).fetchall()
+    by_scene: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        by_scene.setdefault(row["scene_id"], []).append(dict(row))
+    return {
+        "scenes": by_scene,
+        "approved": sum(
+            1 for items in by_scene.values() if any(i["status"] in {"APPROVED", "MANUAL_APPROVED"} for i in items)
+        ),
+        "regenerated": sum(1 for items in by_scene.values() if len(items) > 1),
+        "blocked": [scene for scene, items in by_scene.items() if all(i["status"] == "BLOCKED" for i in items)],
+    }
+
+
+def manual_review(
+    ctx_conn,
+    *,
+    episode_id: str,
+    illustration_id: str,
+    action: str,
+    reviewer: str,
+    note: str | None,
+    allow_override: bool,
+    settings,
+) -> dict[str, Any]:
+    row = ctx_conn.execute(
+        "SELECT * FROM illustrations WHERE id=? AND episode_id=?", (illustration_id, episode_id)
+    ).fetchone()
+    if row is None:
+        raise LookupError("Illustration not found")
+    defects = json.loads(row["critical_defects"] or "[]")
+    if action == "approve":
+        if defects and not allow_override:
+            raise PermissionError(
+                "This illustration has critical defects "
+                f"({', '.join(defects)}). Manual approval requires an explicit override."
+            )
+        if defects and not (note or "").strip():
+            raise PermissionError("An override of critical defects requires a written justification.")
+        ctx_conn.execute(
+            "UPDATE illustrations SET status='MANUAL_APPROVED', reviewed_by=?, review_note=?, "
+            "override=? WHERE id=?",
+            (reviewer, note, 1 if defects else 0, illustration_id),
+        )
+        return {"status": "MANUAL_APPROVED", "override": bool(defects)}
+    if action == "reject":
+        ctx_conn.execute(
+            "UPDATE illustrations SET status='REJECTED', reviewed_by=?, review_note=? WHERE id=?",
+            (reviewer, note, illustration_id),
+        )
+        return {"status": "REJECTED"}
+    if action == "regenerate":
+        ctx_conn.execute(
+            "UPDATE illustrations SET status='REJECTED', reviewed_by=?, review_note=? WHERE id=?",
+            (reviewer, note, illustration_id),
+        )
+        return {"status": "REJECTED", "regenerate": True}
+    raise ValueError(f"Unknown action {action}")

@@ -1,0 +1,137 @@
+"""Background worker: claims jobs, runs the pipeline, runs scheduled cleanup.
+
+Run with::
+
+    python -m app.worker
+
+It is a separate process from the API so a long render never blocks the dashboard,
+and it keeps working when no browser is open.
+"""
+
+from __future__ import annotations
+
+import logging
+import signal
+import time
+import traceback
+from typing import Any
+
+from . import jobs, retention
+from .db import connect, init_db
+from .pipeline.orchestrator import BlockedError, run_episode_pipeline
+from .providers.base import ProviderError, ProviderUnavailable
+from .security import iso
+from .settings import get_settings
+
+log = logging.getLogger("fss.worker")
+_running = True
+
+
+def _handle_signal(signum: int, _frame: Any) -> None:
+    global _running
+    log.info("Received signal %s, finishing current task before exit", signum)
+    _running = False
+
+
+def process_job(job: dict[str, Any]) -> None:
+    settings = get_settings()
+    with connect() as conn:
+        try:
+            result = run_episode_pipeline(conn, job["episode_id"], job["id"])
+            jobs.finish_job(conn, job["id"], "COMPLETED", None)
+            log.info("Job %s finished: %s", job["id"], result.get("status"))
+        except BlockedError as exc:
+            jobs.finish_job(conn, job["id"], "BLOCKED", str(exc))
+            conn.execute(
+                "UPDATE episodes SET status='BLOCKED', error=?, stage_detail=?, updated_at=? WHERE id=?",
+                (str(exc)[:2000], str(exc)[:300], iso(), job["episode_id"]),
+            )
+            conn.execute(
+                "INSERT INTO job_events(job_id, episode_id, level, message, created_at) VALUES(?,?,?,?,?)",
+                (job["id"], job["episode_id"], "error", str(exc), iso()),
+            )
+            log.warning("Job %s blocked: %s", job["id"], exc)
+        except ProviderUnavailable as exc:
+            jobs.finish_job(conn, job["id"], "BLOCKED", str(exc))
+            conn.execute(
+                "UPDATE episodes SET status='BLOCKED', error=?, stage_detail=?, updated_at=? WHERE id=?",
+                (
+                    f"Provider unavailable ({exc.reason}): {exc}",
+                    "Paused: provider unavailable",
+                    iso(),
+                    job["episode_id"],
+                ),
+            )
+            log.error("Job %s paused, provider unavailable: %s", job["id"], exc)
+        except ProviderError as exc:
+            attempts = int(job.get("attempts") or 1)
+            if exc.retryable and attempts < int(job.get("max_attempts") or settings.job_max_attempts):
+                jobs.requeue_job(conn, job["id"], str(exc))
+                log.warning("Job %s requeued after provider error: %s", job["id"], exc)
+            else:
+                jobs.finish_job(conn, job["id"], "FAILED", str(exc))
+                conn.execute(
+                    "UPDATE episodes SET status='FAILED', error=?, updated_at=? WHERE id=?",
+                    (str(exc)[:2000], iso(), job["episode_id"]),
+                )
+                log.error("Job %s failed: %s", job["id"], exc)
+        except Exception as exc:  # noqa: BLE001 - a worker must never die on one job
+            jobs.finish_job(conn, job["id"], "FAILED", str(exc))
+            conn.execute(
+                "UPDATE episodes SET status='FAILED', error=?, updated_at=? WHERE id=?",
+                (str(exc)[:2000], iso(), job["episode_id"]),
+            )
+            conn.execute(
+                "INSERT INTO job_events(job_id, episode_id, level, message, data, created_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (
+                    job["id"],
+                    job["episode_id"],
+                    "error",
+                    "Unhandled pipeline error",
+                    traceback.format_exc()[-3000:],
+                    iso(),
+                ),
+            )
+            log.exception("Job %s crashed", job["id"])
+
+
+def main() -> None:
+    settings = get_settings()
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
+    init_db()
+    log.info(
+        "Worker started (provider_mode=%s, storage=%s, retention=%sd)",
+        settings.provider_mode,
+        settings.storage_backend,
+        settings.retention_days,
+    )
+    last_cleanup = 0.0
+    while _running:
+        with connect() as conn:
+            recovered = jobs.recover_stale_jobs(conn)
+            if recovered:
+                log.info("Re-queued %s stale job(s)", recovered)
+            job = jobs.claim_next_job(conn)
+        if job:
+            process_job(job)
+            continue
+        if time.time() - last_cleanup > settings.cleanup_interval_seconds:
+            try:
+                with connect() as conn:
+                    result = retention.run_cleanup(conn)
+                log.info("Cleanup run: %s", result)
+            except Exception:  # noqa: BLE001 - cleanup must not kill the worker
+                log.exception("Cleanup failed")
+            last_cleanup = time.time()
+        time.sleep(settings.worker_poll_seconds)
+    log.info("Worker stopped")
+
+
+if __name__ == "__main__":
+    main()

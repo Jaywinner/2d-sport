@@ -1,0 +1,172 @@
+# Build log
+
+A phase-by-phase record of what was built, what was actually run, and what is
+still missing. "Tested" means a command was executed in this environment and its
+output observed. Anything that needs an account we do not have is listed as
+unverified, not as done.
+
+Environment: Linux container, Python 3.13 venv, Node 20, FFmpeg, espeak-ng,
+Chromium via Remotion, Docker (with `sudo`).
+
+---
+
+## Phase 1 — Foundation
+
+Built: repository layout (`backend/`, `frontend/`, `remotion/`, `docker/`,
+`scripts/`, `docs/`), FastAPI app with session-cookie auth and a shared
+`BACKEND_API_TOKEN` for the BFF, SQLite schema (`episodes`, `jobs`, `scripts`,
+`storyboards`, `illustrations`, `narration_segments`, `storage_objects`,
+`cleanup_runs`, `audit_log`, `sessions`), settings module with every value
+env-driven, `.env.example`, `.gitignore`, README.
+
+Tested: `pytest` auth and API suites; `curl /api/health` returns storage and
+provider status.
+
+## Phase 2 — Visual engine
+
+Built: Remotion composition at 1920x1080/30fps, scene components (illustration
+plate with camera moves, lower third, scene counter, tactical overlay, stats,
+timeline), art-direction tokens matching `docs/ART_DIRECTION.md`, offline flat
+vector renderer in Pillow for deterministic artwork without a key.
+
+Tested: `npx tsc --noEmit` in `remotion/`; renders produced inside Docker and
+locally.
+
+## Phase 3 — Illustration generation and QA
+
+Built: prompt composition (`app/art.py`) including art direction, character
+blocks and the previous rejection feedback; `illustrations` pipeline with a
+100-point rubric, critical defects, a 90-point threshold, a three-attempt budget
+and `BLOCKED` escalation; manual review with recorded override; per-scene
+`image_qa_status` written back into the storyboard.
+
+Tested: `tests/test_illustrations.py` — rejection on attempt 1, regeneration with
+different prompt, blocking after the budget, override requires a note.
+
+Demonstrated: in a live run, S01 attempt 1 scored 52/100 with critical
+`watermark`, attempt 2 scored 92/100 and was approved. The review UI shows both.
+
+## Phase 4 — Content engine
+
+Built: research with per-claim sources and confidence, disagreement handling,
+script with a seconds-based word budget, storyboard as validated JSON (scene id,
+duration, visual brief, characters, animation, camera, on-screen text, tactical
+diagram, research refs, QA status).
+
+Tested: `tests/test_content.py`; schema validation rejects malformed storyboards.
+
+## Phase 5 — Narration
+
+Built: Gemini TTS adapter plus an espeak-ng offline adapter, per-scene segments
+with a manifest, caching keyed by text hash and voice settings, audio analysis
+(duration, peak, silence) before a segment is accepted.
+
+Tested: `tests/` narration cases; live run produced five scene MP3s plus a
+stitched narration track that QA measured at 92% coverage.
+
+## Phase 6 — Video engine
+
+Built: render plan from approved illustrations and narration, Remotion render,
+FFmpeg mux with a synthesised music bed and sidechain ducking, minimum scene
+duration so narration never overruns a scene.
+
+Tested: renders at 45s and 63s targets; `ffprobe` confirms h264/aac, 1920x1080,
+30fps.
+
+## Phase 7 — Video QA
+
+Built: container/stream/resolution/fps/duration/size checks, black-frame and
+frozen-frame detection, audio level/clipping/continuity, narration coverage,
+representative frame extraction, contact sheets, vision inspection, verdicts
+`PASS` / `PASS_WITH_WARNINGS` / `FAIL`, a bounded correction loop that invalidates
+only the flagged scenes and re-renders, and a stored QA report.
+
+Tested: `tests/test_video_qa.py`, plus the end-to-end suite.
+
+Two real defects were found and fixed here:
+
+* **Contact-sheet padding read as blank frames.** A sheet holding fewer frames
+  than the 3x2 grid was reported as having blank tiles, so a valid render failed
+  QA. The frame count and grid now travel with the sheet, and the inspector only
+  examines cells that hold a frame. Regression test:
+  `test_offline_inspector_ignores_unused_grid_cells`.
+* **Correction rounds could not regenerate images.** After QA flagged scenes, the
+  illustrations were superseded and the next attempt immediately exhausted the
+  three-attempt budget, blocking every scene. Illustrations now carry a
+  `correction_round`, so each correction round gets a fresh budget. Regression
+  test: `test_video_qa_correction_round_gets_a_fresh_image_budget`.
+
+## Phase 8 — Dashboard
+
+Built: mobile-first Next.js dashboard — studio overview (counts, storage,
+activity), commission screen with the pilot preset, episode workspace (stage
+timeline, video preview, QA checks, illustration attempts with scores and
+feedback, narration, sources, script/storyboard, system log), approve/reject,
+delete-now, downloads, and an admin page (storage by kind, cleanup runs,
+provider and QA gate settings, object list with expiry).
+
+Tested by hand in a browser against a live API and worker: sign in, create the
+pilot, watch it reach `AWAITING_APPROVAL`, download the MP4 (12,402,828 bytes,
+53.37s, `video/mp4`) and the asset bundle (17 MB zip with research, script,
+storyboard, all illustrations, narration, music, QA report), approve with a note,
+open the admin page, then delete the media and confirm 21 objects soft-deleted
+and zero files left on disk.
+
+Responsive check: login screen captured at 390x900; nav collapses to a mobile
+menu and grids step down at `sm`/`lg`.
+
+## Phase 9 — Temporary storage
+
+Built: storage interface (`upload`, `download`, `delete`, `exists`, `stat`,
+`list`, signed URLs, expiry) with local and R2 implementations, `expires_at` set
+when QA passes, cleanup worker for expired and failed/abandoned jobs, per-object
+delete attempts and error capture, capacity guard that pauses new jobs, admin
+visibility.
+
+Tested: `tests/test_storage.py`, `tests/test_retention.py` — expiry is computed
+from completion, active jobs are skipped, deletion is retry-safe, failed jobs use
+a separate 48-hour policy.
+
+## Phase 10 — Cloud deployment
+
+Built: multi-stage backend image (Node, Chromium, Remotion, FFmpeg, espeak-ng,
+non-root user), standalone Next.js image, compose file with `api`, `worker` and
+`web` sharing a volume, `docs/DEPLOYMENT.md`.
+
+Tested: `docker build` for both images; `docker compose config`; a container run
+of the full pipeline ending `AWAITING_APPROVAL` with QA `PASS` 100, 53.37s,
+11.8 MB; the standalone web container serving `/login` with HTTP 200.
+
+Not tested: a real VM, DNS/TLS, a real R2 bucket, Gemini, YouTube.
+
+## Phase 11 — YouTube
+
+Prepared, not wired: `docs/YOUTUBE_COMPLIANCE.md` documents originality,
+copyright, reuse, synthetic-content disclosure, music and footage licensing, and
+monetisation. The admin page reports publishing as "not configured". No upload
+code path exists, so nothing can publish itself.
+
+---
+
+## Current test status
+
+```
+backend:  pytest                     48 passed, 1 skipped
+backend:  RUN_E2E=1 pytest e2e       1 passed (real render + QA, ~2 min)
+frontend: npm run build              passed (type-checked, 8 routes)
+remotion: npx tsc --noEmit           passed
+docker:   backend + frontend images  built, pipeline and web smoke-tested
+```
+
+## Known gaps
+
+* Gemini adapters have never run against a live key. Model names are settings.
+* R2 adapter is written against the S3-compatible API but has not been exercised
+  against a real bucket; the local adapter carries the tests.
+* No YouTube upload implementation, by design until compliance review.
+* Offline artwork and narration are placeholders for pipeline verification.
+
+## Next milestone
+
+Deploy to a free-tier VM with an R2 bucket, run one episode with `PROVIDER_MODE=gemini`,
+and record the first live QA report here.

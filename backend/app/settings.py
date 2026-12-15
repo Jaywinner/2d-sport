@@ -1,0 +1,241 @@
+"""Runtime configuration.
+
+Everything is environment driven so the same image can run locally and in the cloud.
+No secret ever has a usable default.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _env(name: str, default: str | None = None) -> str | None:
+    value = os.environ.get(name)
+    if value is None or value.strip() == "":
+        return default
+    return value.strip()
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = _env(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:  # pragma: no cover - configuration error
+        raise ValueError(f"{name} must be an integer, got {raw!r}") from exc
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = _env(name)
+    if raw is None:
+        return default
+    return raw.lower() in {"1", "true", "yes", "on"}
+
+
+def _env_list(name: str, default: list[str]) -> list[str]:
+    raw = _env(name)
+    if raw is None:
+        return default
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+@dataclass
+class GeminiConfig:
+    """Gemini API configuration.
+
+    Defaults are the current generally available model identifiers for the REST
+    ``generateContent`` API. Google renames and retires models regularly, so
+    every name is overridable through the environment and must be re-verified
+    against the current documentation before a production deployment.
+    """
+
+    api_key: str | None = field(default_factory=lambda: _env("GEMINI_API_KEY"))
+    base_url: str = field(
+        default_factory=lambda: _env("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com")
+        or ""
+    )
+    api_version: str = field(default_factory=lambda: _env("GEMINI_API_VERSION", "v1beta") or "v1beta")
+    text_model: str = field(default_factory=lambda: _env("GEMINI_TEXT_MODEL", "gemini-2.5-flash") or "")
+    vision_model: str = field(
+        default_factory=lambda: _env("GEMINI_VISION_MODEL", "gemini-2.5-flash") or ""
+    )
+    image_model: str = field(
+        default_factory=lambda: _env("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image") or ""
+    )
+    tts_model: str = field(
+        default_factory=lambda: _env("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts") or ""
+    )
+    tts_voice: str = field(default_factory=lambda: _env("GEMINI_TTS_VOICE", "Kore") or "Kore")
+    request_timeout: int = field(default_factory=lambda: _env_int("GEMINI_REQUEST_TIMEOUT", 180))
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_key)
+
+
+@dataclass
+class R2Config:
+    account_id: str | None = field(default_factory=lambda: _env("R2_ACCOUNT_ID"))
+    access_key_id: str | None = field(default_factory=lambda: _env("R2_ACCESS_KEY_ID"))
+    secret_access_key: str | None = field(default_factory=lambda: _env("R2_SECRET_ACCESS_KEY"))
+    bucket: str | None = field(default_factory=lambda: _env("R2_BUCKET"))
+    endpoint: str | None = field(default_factory=lambda: _env("R2_ENDPOINT"))
+    # Free-plan guard rails. R2's published free allowance is 10 GB-month of storage;
+    # we stop accepting new jobs well before the hard limit.
+    quota_bytes: int = field(default_factory=lambda: _env_int("R2_QUOTA_BYTES", 8 * 1024**3))
+
+    @property
+    def configured(self) -> bool:
+        return all([self.account_id, self.access_key_id, self.secret_access_key, self.bucket])
+
+
+@dataclass
+class Settings:
+    env: str = field(default_factory=lambda: _env("APP_ENV", "development") or "development")
+    app_name: str = "Football Story Studio"
+    database_path: Path = field(
+        default_factory=lambda: Path(_env("DATABASE_PATH", str(BASE_DIR / "var" / "studio.db")))
+    )
+    storage_dir: Path = field(
+        default_factory=lambda: Path(_env("STORAGE_DIR", str(BASE_DIR / "var" / "storage")))
+    )
+    public_base_url: str = field(
+        default_factory=lambda: _env("PUBLIC_BASE_URL", "http://127.0.0.1:8000") or ""
+    )
+
+    # --- auth -----------------------------------------------------------------
+    admin_email: str = field(
+        default_factory=lambda: _env("ADMIN_EMAIL", "studio@localhost") or "studio@localhost"
+    )
+    admin_password: str | None = field(default_factory=lambda: _env("ADMIN_PASSWORD"))
+    admin_password_hash: str | None = field(default_factory=lambda: _env("ADMIN_PASSWORD_HASH"))
+    api_token: str | None = field(default_factory=lambda: _env("BACKEND_API_TOKEN"))
+    session_ttl_hours: int = field(default_factory=lambda: _env_int("SESSION_TTL_HOURS", 24 * 14))
+    login_max_attempts: int = field(default_factory=lambda: _env_int("LOGIN_MAX_ATTEMPTS", 8))
+    login_window_seconds: int = field(
+        default_factory=lambda: _env_int("LOGIN_WINDOW_SECONDS", 900)
+    )
+    media_url_ttl_seconds: int = field(
+        default_factory=lambda: _env_int("MEDIA_URL_TTL_SECONDS", 900)
+    )
+
+    # --- providers ------------------------------------------------------------
+    # "gemini" = real Gemini calls, "offline" = deterministic local providers used
+    # for development, CI and quota-exhausted dry runs. Always surfaced in the UI.
+    provider_mode: str = field(default_factory=lambda: _env("PROVIDER_MODE", "offline") or "offline")
+    gemini: GeminiConfig = field(default_factory=GeminiConfig)
+
+    # --- storage --------------------------------------------------------------
+    storage_backend: str = field(default_factory=lambda: _env("STORAGE_BACKEND", "local") or "local")
+    r2: R2Config = field(default_factory=R2Config)
+
+    # --- retention ------------------------------------------------------------
+    retention_days: int = field(default_factory=lambda: _env_int("RETENTION_DAYS", 7))
+    failed_retention_hours: int = field(default_factory=lambda: _env_int("FAILED_RETENTION_HOURS", 48))
+    cleanup_interval_seconds: int = field(
+        default_factory=lambda: _env_int("CLEANUP_INTERVAL_SECONDS", 900)
+    )
+    cleanup_max_delete_attempts: int = field(
+        default_factory=lambda: _env_int("CLEANUP_MAX_DELETE_ATTEMPTS", 5)
+    )
+
+    # --- quality gates --------------------------------------------------------
+    image_score_threshold: float = field(
+        default_factory=lambda: float(_env("IMAGE_SCORE_THRESHOLD", "90"))
+    )
+    max_image_attempts: int = field(default_factory=lambda: _env_int("MAX_IMAGE_ATTEMPTS", 3))
+    max_video_corrections: int = field(default_factory=lambda: _env_int("MAX_VIDEO_CORRECTIONS", 3))
+    allow_manual_image_override: bool = field(
+        default_factory=lambda: _env_bool("ALLOW_MANUAL_IMAGE_OVERRIDE", True)
+    )
+
+    # --- render ---------------------------------------------------------------
+    remotion_dir: Path = field(
+        default_factory=lambda: Path(_env("REMOTION_DIR", str(BASE_DIR.parent / "remotion")) or "")
+    )
+    node_binary: str = field(default_factory=lambda: _env("NODE_BINARY", "node") or "node")
+    npx_binary: str = field(default_factory=lambda: _env("NPX_BINARY", "npx") or "npx")
+    ffmpeg_binary: str = field(default_factory=lambda: _env("FFMPEG_BINARY", "ffmpeg") or "ffmpeg")
+    ffprobe_binary: str = field(default_factory=lambda: _env("FFPROBE_BINARY", "ffprobe") or "ffprobe")
+    render_timeout_seconds: int = field(
+        default_factory=lambda: _env_int("RENDER_TIMEOUT_SECONDS", 3600)
+    )
+    render_concurrency: int = field(default_factory=lambda: _env_int("RENDER_CONCURRENCY", 2))
+    video_width: int = field(default_factory=lambda: _env_int("VIDEO_WIDTH", 1920))
+    video_height: int = field(default_factory=lambda: _env_int("VIDEO_HEIGHT", 1080))
+    video_fps: int = field(default_factory=lambda: _env_int("VIDEO_FPS", 30))
+
+    # --- worker ---------------------------------------------------------------
+    worker_poll_seconds: float = field(
+        default_factory=lambda: float(_env("WORKER_POLL_SECONDS", "2"))
+    )
+    job_lease_seconds: int = field(default_factory=lambda: _env_int("JOB_LEASE_SECONDS", 600))
+    job_max_attempts: int = field(default_factory=lambda: _env_int("JOB_MAX_ATTEMPTS", 2))
+
+    # --- narration ------------------------------------------------------------
+    narration_speed: float = field(default_factory=lambda: float(_env("NARRATION_SPEED", "1.0")))
+    narration_style: str = field(
+        default_factory=lambda: _env(
+            "NARRATION_STYLE",
+            "Measured, warm football documentary narration. Clear and unhurried, "
+            "confident but never shouty. Slight emphasis on key names and numbers.",
+        )
+    )
+
+    # --- youtube --------------------------------------------------------------
+    youtube_client_secret_path: str | None = field(
+        default_factory=lambda: _env("YOUTUBE_CLIENT_SECRET_PATH")
+    )
+    youtube_default_privacy: str = field(
+        default_factory=lambda: _env("YOUTUBE_DEFAULT_PRIVACY", "private") or "private"
+    )
+
+    cors_origins: list[str] = field(
+        default_factory=lambda: _env_list(
+            "CORS_ORIGINS", ["http://localhost:3000", "http://127.0.0.1:3000"]
+        )
+    )
+
+    def validate(self) -> list[str]:
+        """Return a list of human readable configuration warnings."""
+        warnings: list[str] = []
+        if self.provider_mode == "gemini" and not self.gemini.configured:
+            warnings.append(
+                "PROVIDER_MODE=gemini but GEMINI_API_KEY is not set; the worker will "
+                "block jobs instead of falling back to a paid or simulated provider."
+            )
+        if self.provider_mode not in {"gemini", "offline"}:
+            warnings.append(f"Unknown PROVIDER_MODE {self.provider_mode!r}; expected gemini or offline.")
+        if self.storage_backend == "r2" and not self.r2.configured:
+            warnings.append(
+                "STORAGE_BACKEND=r2 but R2 credentials are incomplete; uploads will fail "
+                "rather than silently writing to local disk."
+            )
+        if self.env == "production" and not self.admin_password and not self.admin_password_hash:
+            warnings.append("No ADMIN_PASSWORD/ADMIN_PASSWORD_HASH set: dashboard login is disabled.")
+        if self.env == "production" and not self.api_token:
+            warnings.append("BACKEND_API_TOKEN is not set: the frontend BFF cannot authenticate.")
+        return warnings
+
+
+_settings: Settings | None = None
+
+
+def get_settings() -> Settings:
+    global _settings
+    if _settings is None:
+        _settings = Settings()
+        _settings.database_path.parent.mkdir(parents=True, exist_ok=True)
+        _settings.storage_dir.mkdir(parents=True, exist_ok=True)
+    return _settings
+
+
+def reset_settings_cache() -> None:
+    """Used by tests that mutate environment variables."""
+    global _settings
+    _settings = None

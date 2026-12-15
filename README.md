@@ -1,0 +1,246 @@
+# Football Story Studio
+
+An AI-assisted production studio for illustrated football documentaries and
+explainers: research with sources, script, storyboard, inspected illustrations,
+narration, Remotion animation, a rendered 1920×1080 MP4, an automated video QA
+pass, human approval, and a temporary media workspace that cleans itself up
+after seven days.
+
+The studio is cloud-first and mobile-first. The dashboard is a normal web app, so
+it works from an Android browser while the worker keeps producing episodes with
+no laptop involved.
+
+> **What is real today.** The pipeline, storage adapters, retention, QA gates,
+> dashboard, worker and render engine are implemented and tested end to end.
+> The Gemini adapters are written against the published REST API but were never
+> run against a live key in this repository, because no key was available. Set
+> `PROVIDER_MODE=gemini` and `GEMINI_API_KEY` to use them, and expect to spend
+> time verifying model names and quotas. With `PROVIDER_MODE=offline` (the
+> default) every stage runs against deterministic local providers and the UI
+> labels the result as a dry run.
+
+---
+
+## 1. What it does
+
+1. You submit a football topic, audience, tone and target duration.
+2. The worker researches the topic and records every factual claim with a source.
+3. It writes a structured script and turns the script into a validated storyboard.
+4. Each scene is illustrated, then **inspected**: a 100-point score plus critical
+   defect checks. Failing images are regenerated with the inspector's feedback.
+   After three failures the scene is `BLOCKED` and a human is asked to decide.
+5. Narration is generated per scene, cached by text hash, and checked.
+6. Remotion composes the episode (illustrations, camera moves, tactical overlays,
+   on-screen text, narration, music bed) and FFmpeg muxes the final MP4.
+7. Video QA checks the container, streams, resolution, frame rate, duration, black
+   and frozen frames, audio levels, clipping, continuity and sampled frames.
+8. The episode waits for **your** approval. Nothing publishes itself.
+9. Media lives in a temporary workspace with a seven-day clock that starts when QA
+   passes, and is removed by scheduled cleanup after that.
+
+---
+
+## 2. Architecture at a glance
+
+```
+┌──────────────┐      HTTPS + session cookie      ┌──────────────────────┐
+│  Next.js 16  │ ───────────────────────────────► │  FastAPI dashboard   │
+│  dashboard   │      X-API-Token (server-side)   │  API + media routes  │
+│  (mobile)    │ ◄─────────────────────────────── │  SQLite metadata     │
+└──────────────┘                                  └──────────┬───────────┘
+       │                                                     │
+       │ signed media URLs / streamed proxy                  │ job rows
+       ▼                                                     ▼
+┌──────────────┐                                  ┌──────────────────────┐
+│  Object      │ ◄───── upload/download ───────── │  Worker process      │
+│  storage     │                                  │  research → script → │
+│  (R2/local)  │                                  │  storyboard → images │
+└──────────────┘                                  │  → QA → narration →  │
+                                                  │  Remotion → video QA │
+                                                  │  → cleanup           │
+                                                  └──────────────────────┘
+```
+
+* **Metadata** (episodes, jobs, sources, scenes, illustration records, narration
+  manifest, QA reports, storage object keys, cleanup runs) lives in SQLite. Blobs
+  never do.
+* **Media** lives in object storage behind a `StorageAdapter` interface with
+  `local` and `r2` implementations.
+* **Rendering** runs in the worker process, not in the web process and not in the
+  browser, so a closed tab or a sleeping phone changes nothing.
+
+See `docs/ARCHITECTURE.md` for the module map, data model and state machine.
+
+---
+
+## 3. Requirements
+
+* Python 3.11+
+* Node.js 20+ (Next.js and Remotion)
+* FFmpeg and FFprobe on `PATH`
+* ~2 GB free disk for `node_modules` and temporary renders
+
+---
+
+## 4. Install and run locally
+
+```bash
+git clone https://github.com/Jaywinner/2d-sport.git
+cd 2d-sport
+
+# --- backend -------------------------------------------------------------
+cd backend
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+cp ../.env.example .env          # then edit ADMIN_PASSWORD and BACKEND_API_TOKEN
+uvicorn app.main:app --host 127.0.0.1 --port 8000 &   # creates the schema on start
+
+# worker: claims jobs and runs the pipeline
+python -m app.worker &
+
+# --- frontend ------------------------------------------------------------
+cd ../frontend
+npm install
+printf 'BACKEND_URL=http://127.0.0.1:8000\nBACKEND_API_TOKEN=%s\n' "$BACKEND_API_TOKEN" > .env.local
+npm run build && npm start -- -p 3000
+
+# --- renderer ------------------------------------------------------------
+cd ../remotion
+npm install
+```
+
+Open <http://127.0.0.1:3000>, sign in with `ADMIN_PASSWORD`, then **New episode**.
+
+### Generating an episode
+
+1. **New episode** → topic, optional description, audience, tone, duration.
+   Use 30–45 seconds for a pilot, 480–720 for a full episode.
+2. Watch the stage timeline on the episode page: research, script, storyboard,
+   images, narration, render, QA.
+3. Review illustrations under **Review**. Rejected attempts show their score and
+   the inspector's reason; approve, reject or regenerate by hand if you disagree.
+4. When QA finishes, watch the video, read the QA report, then **Approve episode**
+   or **Reject and block**. Approval is recorded with your email and note.
+
+---
+
+## 5. Configuration
+
+Everything is environment driven; see `.env.example` for the full list. The
+values you are most likely to change:
+
+| Variable | Meaning |
+| --- | --- |
+| `PROVIDER_MODE` | `offline` (default) or `gemini` |
+| `GEMINI_API_KEY` | Required when `PROVIDER_MODE=gemini` |
+| `STORAGE_BACKEND` | `local` or `r2` |
+| `R2_*` | Cloudflare R2 credentials, bucket and quota |
+| `RETENTION_DAYS` | Retention window for completed episodes (default 7) |
+| `IMAGE_SCORE_THRESHOLD` | Illustration pass mark (default 90/100) |
+| `ADMIN_PASSWORD` / `ADMIN_PASSWORD_HASH` | Dashboard login |
+| `BACKEND_API_TOKEN` | Shared token the Next.js BFF uses to call the API |
+
+Secrets are read server-side only. The browser never receives a provider key or
+an R2 credential; it receives short-lived signed media URLs.
+
+---
+
+## 6. How temporary storage and the seven-day clock work
+
+* Every upload is registered in `storage_objects` with its size and key.
+* When video QA returns `PASS` or `PASS_WITH_WARNINGS`, the episode is stamped
+  with `qa_passed_at` and `expires_at = qa_passed_at + RETENTION_DAYS`, and every
+  object of that episode gets the same expiry. **The clock never starts at
+  submission.**
+* A worker task runs cleanup every `CLEANUP_INTERVAL_SECONDS`:
+  * expired objects are deleted, retried up to `CLEANUP_MAX_DELETE_ATTEMPTS`;
+  * objects of episodes that are still producing (or awaiting approval) are
+    never touched;
+  * failed or abandoned episodes are cleaned after `FAILED_RETENTION_HOURS`;
+  * a completed episode keeps its promised window even if later jobs fail;
+  * every run is recorded in `cleanup_runs` and shown on the admin page.
+* You can delete an episode's media at any time with **Delete now**; it refuses
+  while a job is running for that episode.
+* Configure an R2 lifecycle rule as a backstop, but treat it as a backstop only:
+  lifecycle rules fire on their own schedule, so the dashboard shows the policy
+  expiry and notes that provider cleanup may lag.
+
+Downloads: final MP4, individual illustrations, narration audio and a ZIP bundle
+of research, script, storyboard, illustrations and narration.
+
+---
+
+## 7. Deploy to the cloud
+
+`docs/DEPLOYMENT.md` has the step-by-step recipe (Render or Fly.io for the API
+and worker, a persistent disk for SQLite, Cloudflare R2 for media, Vercel for the
+dashboard) plus a free-tier cost table and the exact checks to run after deploy.
+The short version:
+
+1. Create the R2 bucket and an API token scoped to that bucket.
+2. Deploy the API and the worker as two services sharing one disk.
+3. Set the environment variables from `.env.example` (never commit them).
+4. Deploy the dashboard with `BACKEND_URL` pointing at the API.
+5. Sign in from your phone and produce a pilot.
+
+Once deployed, your laptop can be off. The worker holds the job queue.
+
+---
+
+## 8. Tests
+
+```bash
+cd backend
+. .venv/bin/activate
+python -m pytest                 # 48 fast tests: auth, storage, retention, QA, API
+RUN_E2E=1 python -m pytest tests/test_pipeline_e2e.py   # real render + QA (~100s)
+```
+
+The end-to-end test produces a real MP4 with the offline providers, asserts the
+container, codecs, resolution and frame rate with `ffprobe`, and checks that a
+deliberately bad first illustration was rejected and regenerated.
+
+`frontend`: `npm run build` (type-checked production build), `remotion`:
+`npx tsc --noEmit`.
+
+---
+
+## 9. Known limitations
+
+* **Gemini is unverified.** The adapters follow the documented REST shapes but no
+  live key was available here. Model names are configuration because Google
+  renames them; verify before relying on them. Quota or auth failures pause the
+  job and mark it `BLOCKED` with the provider's message — there is no silent
+  fallback to a paid service.
+* **SQLite** suits a single always-on instance. Two instances sharing one file is
+  not supported; move to Postgres before scaling horizontally.
+* **Offline providers are placeholders**, clearly labelled in the UI. They prove
+  the pipeline, not editorial quality.
+* **Illustration inspection is only as good as the vision model.** A human still
+  owns the final call, which is why approval is mandatory.
+* **Music** is a synthesised ambient bed, not licensed music. Replace it before
+  publishing if you want a real score.
+* **YouTube publishing is not wired up.** `docs/YOUTUBE_COMPLIANCE.md` documents
+  the rules and the intended private-first flow.
+* **Shorts/TikTok** would need a new Remotion composition and aspect ratio; the
+  scene data model already supports it.
+
+---
+
+## 10. Documentation
+
+| File | Contents |
+| --- | --- |
+| `docs/ARCHITECTURE.md` | Modules, data model, job state machine, decisions |
+| `docs/DEPLOYMENT.md` | Free-first cloud deployment, phone-only operation |
+| `docs/QUALITY_ASSURANCE.md` | Image and video QA rules, thresholds, correction loop |
+| `docs/ART_DIRECTION.md` | Illustration style, palette, character and layout rules |
+| `docs/SECURITY.md` | Auth, secrets, storage permissions, threats |
+| `docs/YOUTUBE_COMPLIANCE.md` | Copyright, disclosure, monetisation, editorial duty |
+| `docs/BUILD_LOG.md` | Phase-by-phase record of what was built and tested |
+| `CONTRIBUTING.md` | Workflow, conventions, review checklist |
+
+## 11. Licence
+
+MIT for the application code. See `LICENSE.md`. Generated artwork, narration and
+footage rights are your responsibility; see `docs/YOUTUBE_COMPLIANCE.md`.

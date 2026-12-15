@@ -1,0 +1,24 @@
+{
+  "name": "football-story-studio-video",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Remotion compositions for Football Story Studio",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts Episode out/episode.mp4",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.406",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.406"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.2",
+    "typescript": "5.9.3"
+  },
+  "allowScripts": {
+    "esbuild@0.25.0": true
+  }
+}
