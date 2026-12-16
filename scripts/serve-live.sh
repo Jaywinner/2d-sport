@@ -9,6 +9,25 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Optional local credentials file, gitignored. Read literally (KEY=value per line)
+# rather than sourced, so a stray line in it cannot run commands.
+ENV_FILE="${ENV_FILE:-$ROOT/.env.live}"
+if [[ -f "$ENV_FILE" ]]; then
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ ^[[:space:]]*# ]] && continue
+    [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+    [[ "$line" != *=* ]] && continue
+    key="${line%%=*}"
+    value="${line#*=}"
+    key="${key//[[:space:]]/}"
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    # Strip one layer of matching quotes.
+    if [[ "$value" == \"*\" || "$value" == \'*\' ]]; then value="${value:1:${#value}-2}"; fi
+    export "$key=$value"
+  done < "$ENV_FILE"
+  echo "env      : loaded $ENV_FILE"
+fi
 WEB_PORT="${WEB_PORT:-12000}"
 API_PORT="${API_PORT:-12001}"
 PUBLIC_URL="${PUBLIC_URL:-http://localhost:${WEB_PORT}}"
@@ -26,7 +45,7 @@ mkdir -p "$DATA_DIR/storage"
 common_env=(
   DATABASE_PATH="$DATA_DIR/studio.db"
   STORAGE_DIR="$DATA_DIR/storage"
-  PROVIDER_MODE=offline
+  PROVIDER_MODE="${PROVIDER_MODE:-offline}"
   STORAGE_BACKEND=local
   RETENTION_DAYS="${RETENTION_DAYS:-7}"
   ADMIN_EMAIL="$ADMIN_EMAIL"
@@ -35,6 +54,16 @@ common_env=(
   PUBLIC_BASE_URL="$PUBLIC_URL"
   CORS_ORIGINS="$PUBLIC_URL,http://localhost:$WEB_PORT"
 )
+
+# Provider credentials pass through only when set, so the offline default stays
+# offline instead of half-configured.
+for var in IMAGE_PROVIDER GEMINI_API_KEY GEMINI_BASE_URL GEMINI_API_VERSION \
+  GEMINI_TEXT_MODEL GEMINI_VISION_MODEL GEMINI_IMAGE_MODEL GEMINI_TTS_MODEL GEMINI_TTS_VOICE \
+  CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_IMAGE_MODEL CLOUDFLARE_IMAGE_STEPS; do
+  [[ -n "${!var:-}" ]] && common_env+=("$var=${!var}")
+done
+
+echo "providers: mode=$PROVIDER_MODE image=${IMAGE_PROVIDER:-follows mode}"
 
 echo "api      : http://127.0.0.1:$API_PORT"
 echo "dashboard: $PUBLIC_URL"

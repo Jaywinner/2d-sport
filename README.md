@@ -247,13 +247,38 @@ no credentials are needed. Put a tunnel or reverse proxy in front of `WEB_PORT` 
 studio is reachable from a phone. This script lives as long as the shell that started
 it; for something you intend to keep, deploy with `docs/DEPLOYMENT.md`.
 
+### Switch the same instance to real providers
+
+The launcher reads `./.env.live` if it exists (gitignored), so credentials live in one
+file on the host instead of in a shell history:
+
+```bash
+cat > .env.live <<'ENV'
+PROVIDER_MODE=gemini
+GEMINI_API_KEY=your-key
+IMAGE_PROVIDER=cloudflare
+CLOUDFLARE_ACCOUNT_ID=your-account-id
+CLOUDFLARE_API_TOKEN=your-workers-ai-token
+ENV
+chmod 600 .env.live
+backend/.venv/bin/python scripts/verify_providers.py   # gate: keys and models work
+ADMIN_PASSWORD=choose-something ./scripts/serve-live.sh
+```
+
+The file is parsed literally, one `KEY=value` per line, with `#` comments. It is never
+executed, so a malformed line is ignored rather than run. `PROVIDER_MODE` and
+`IMAGE_PROVIDER` are honoured from the environment or the file; anything unset keeps
+the offline default, so a half-configured file cannot silently half-spend.
+
 ## 9. Known limitations
 
-* **Gemini is unverified.** The adapters follow the documented REST shapes but no
-  live key was available here. Model names are configuration because Google
-  renames them; verify before relying on them. Quota or auth failures pause the
-  job and mark it `BLOCKED` with the provider's message — there is no silent
-  fallback to a paid service.
+* **Gemini and Workers AI are unverified against live keys.** The adapters follow
+  the documented request and response shapes and are tested against a local HTTP
+  server, but no credential has been exercised here. Run
+  `scripts/verify_providers.py` first; it checks the key, the model ids and one real
+  narration and illustration before an episode is attempted. Quota or auth failures
+  pause the job and mark it `BLOCKED` with the provider's message — there is no
+  silent fallback to a paid service.
 * **SQLite** suits a single always-on instance. Two instances sharing one file is
   not supported; move to Postgres before scaling horizontally.
 * **Offline providers are placeholders**, clearly labelled in the UI. They prove
