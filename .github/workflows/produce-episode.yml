@@ -1,0 +1,127 @@
+name: Produce episode
+
+# Runs the whole pipeline on a GitHub runner: research, script, storyboard,
+# illustrations with vision QA, narration, Remotion render and video QA. The
+# finished MP4 is uploaded as an artifact, which is the download the studio
+# promises for seven days.
+#
+# This is the free-tier path that needs no laptop and no long-lived server: the
+# repository secrets hold the credentials and the runner does the work.
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: Episode topic
+        required: true
+        default: "Why Does Everyone Want to Play Like Pep Guardiola?"
+      duration:
+        description: Target narration length in seconds (45 is the production test)
+        required: false
+        default: "45"
+      audience:
+        description: Intended audience
+        required: false
+        default: "ordinary football fans"
+      tone:
+        description: Desired tone
+        required: false
+        default: "documentary"
+      instructions:
+        description: Extra instructions for the writer
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  # Rendering is CPU bound and shares a Gemini/Workers AI quota; one at a time.
+  group: produce-episode
+  cancel-in-progress: false
+
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: remotion/package-lock.json
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Install Python dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Install Remotion dependencies
+        run: npm ci
+        working-directory: remotion
+
+      - name: Preflight
+        run: python scripts/preflight.py
+
+      - name: Produce episode
+        env:
+          PROVIDER_MODE: ${{ secrets.PROVIDER_MODE }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          IMAGE_PROVIDER: cloudflare
+          DATABASE_PATH: ${{ runner.temp }}/studio.db
+          STORAGE_DIR: ${{ runner.temp }}/storage
+          REMOTION_DIR: ${{ github.workspace }}/remotion
+          ADMIN_PASSWORD: ci-run-only
+          BACKEND_API_TOKEN: ci-run-only
+          RETENTION_DAYS: "7"
+          TOPIC: ${{ inputs.topic }}
+          DURATION: ${{ inputs.duration }}
+          AUDIENCE: ${{ inputs.audience }}
+          TONE: ${{ inputs.tone }}
+          INSTRUCTIONS: ${{ inputs.instructions }}
+        run: |
+          set -o pipefail
+          # Arguments are passed as an array so a topic containing quotes or
+          # semicolons cannot turn into shell code.
+          args=(--topic "$TOPIC" --duration "$DURATION" --audience "$AUDIENCE" --tone "$TONE"
+                --out "$RUNNER_TEMP/episode.mp4")
+          if [ -n "$INSTRUCTIONS" ]; then args+=(--instructions "$INSTRUCTIONS"); fi
+          python scripts/produce_episode.py "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/production.log"
+          status=${PIPESTATUS[0]}
+          # Keep the log even when the run fails, so the failure is diagnosable.
+          exit $status
+
+      - name: Collect review material
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/review"
+          cp "$RUNNER_TEMP"/episode-summary.json "$RUNNER_TEMP/review/" 2>/dev/null || true
+          cp "$RUNNER_TEMP"/production.log "$RUNNER_TEMP/review/" 2>/dev/null || true
+          cp "$RUNNER_TEMP"/episode.mp4 "$RUNNER_TEMP/review/" 2>/dev/null || true
+          # Illustrations and narration, so the artwork can be reviewed on a phone.
+          find "$RUNNER_TEMP/storage" -type f \( -name '*.jpg' -o -name '*.png' -o -name '*.wav' \) \
+            -exec cp {} "$RUNNER_TEMP/review/" \; 2>/dev/null || true
+          ls -la "$RUNNER_TEMP/review"
+
+      - name: Upload episode
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: episode-${{ github.run_number }}
+          # Matches the studio's retention promise: the download expires after a week.
+          retention-days: 7
+          path: ${{ runner.temp }}/review/
+          if-no-files-found: warn
