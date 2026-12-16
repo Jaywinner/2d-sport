@@ -44,7 +44,13 @@ type StorageDetail = {
 
 type Config = {
   env: string;
-  providers: {mode: string; simulated: boolean; notice: string; models: Record<string, string>};
+  providers: {
+    mode: string;
+    simulated: boolean;
+    notice: string;
+    models: Record<string, string>;
+    providers?: Record<string, string | boolean>;
+  };
   storage: {backend: string; quota_bytes: number};
   retention_days: number;
   failed_retention_hours: number;
@@ -162,6 +168,14 @@ export default function AdminPage() {
               <dt className="text-navy/60">Provider mode</dt>
               <dd className="font-bold">{config?.providers.mode}</dd>
             </div>
+            {['text', 'vision', 'image', 'tts'].map((capability) => (
+              <div key={capability} className="flex justify-between gap-3">
+                <dt className="text-navy/60">{capability} provider</dt>
+                <dd className="font-mono text-xs">
+                  {String(config?.providers.providers?.[capability] ?? '—')}
+                </dd>
+              </div>
+            ))}
             {Object.entries(config?.providers.models ?? {}).map(([key, value]) => (
               <div key={key} className="flex justify-between gap-3">
                 <dt className="text-navy/60">{key} model</dt>

@@ -138,7 +138,16 @@ class ProviderBundle:
 
     @property
     def is_simulated(self) -> bool:
-        return self.mode != "gemini"
+        """True when any capability is served by an offline provider.
+
+        Capabilities can be mixed (Gemini narration with Cloudflare images, or a
+        single offline capability), so the flag follows the providers themselves
+        rather than the mode string.
+        """
+        return any(
+            provider.name.startswith("offline")
+            for provider in (self.text, self.vision, self.image, self.tts)
+        )
 
     def describe(self) -> dict[str, Any]:
         return {

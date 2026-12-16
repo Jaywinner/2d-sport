@@ -133,6 +133,9 @@ values you are most likely to change:
 | --- | --- |
 | `PROVIDER_MODE` | `offline` (default) or `gemini` |
 | `GEMINI_API_KEY` | Required when `PROVIDER_MODE=gemini` |
+| `IMAGE_PROVIDER` | `gemini`, `cloudflare`, `offline`, or empty to follow `PROVIDER_MODE` |
+| `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` | Workers AI credentials when `IMAGE_PROVIDER=cloudflare` |
+| `CLOUDFLARE_IMAGE_MODEL` | Workers AI model id (default `@cf/black-forest-labs/flux-1-schnell`) |
 | `STORAGE_BACKEND` | `local` or `r2` |
 | `R2_*` | Cloudflare R2 credentials, bucket and quota |
 | `RETENTION_DAYS` | Retention window for completed episodes (default 7) |
@@ -142,6 +145,33 @@ values you are most likely to change:
 
 Secrets are read server-side only. The browser never receives a provider key or
 an R2 credential; it receives short-lived signed media URLs.
+
+### Splitting providers across vendors
+
+Capabilities are independent, so the free-first setup narrates and reasons with
+Gemini while drawing with Cloudflare Workers AI:
+
+```bash
+PROVIDER_MODE=gemini              # research, script, storyboard, vision, narration
+GEMINI_API_KEY=...                # free tier: Gemini TTS is "free of charge"
+IMAGE_PROVIDER=cloudflare         # illustrations on Workers AI
+CLOUDFLARE_ACCOUNT_ID=...
+CLOUDFLARE_API_TOKEN=...          # token with the Workers AI permission
+```
+
+Why split them: Google currently lists **every** Gemini image model as "Not
+available" on the free tier, so AI illustrations there mean enabling billing.
+Workers AI includes 10,000 Neurons per day on the Workers Free plan with no card,
+which covers a documentary's illustrations at the default model.
+
+`IMAGE_PROVIDER=offline` is also valid — useful for testing narration and vision
+without spending image quota. Any mixture that includes an offline provider is
+reported as a dry run in the dashboard, and the episode page names the provider
+that produced each asset.
+
+Model names change on both vendors. `CLOUDFLARE_IMAGE_MODEL` and the `GEMINI_*_MODEL`
+variables exist so you can move without a code change; verify the current ids
+before deploying.
 
 ---
 

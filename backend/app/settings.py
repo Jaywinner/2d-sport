@@ -79,6 +79,35 @@ class GeminiConfig:
 
 
 @dataclass
+class CloudflareImageConfig:
+    """Cloudflare Workers AI image generation.
+
+    Workers AI is billed in Neurons against a daily free allowance (10,000/day on
+    the Workers Free plan), so this is the free-tier illustration provider. Model
+    names are overridable because Cloudflare adds and retires them regularly.
+    """
+
+    account_id: str | None = field(default_factory=lambda: _env("CLOUDFLARE_ACCOUNT_ID"))
+    api_token: str | None = field(default_factory=lambda: _env("CLOUDFLARE_API_TOKEN"))
+    model: str = field(
+        default_factory=lambda: _env(
+            "CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell"
+        )
+        or "@cf/black-forest-labs/flux-1-schnell"
+    )
+    base_url: str = field(
+        default_factory=lambda: _env("CLOUDFLARE_AI_BASE_URL", "https://api.cloudflare.com/client/v4")
+        or "https://api.cloudflare.com/client/v4"
+    )
+    steps: int = field(default_factory=lambda: _env_int("CLOUDFLARE_IMAGE_STEPS", 4))
+    timeout: int = field(default_factory=lambda: _env_int("CLOUDFLARE_TIMEOUT", 120))
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.account_id and self.api_token)
+
+
+@dataclass
 class R2Config:
     account_id: str | None = field(default_factory=lambda: _env("R2_ACCOUNT_ID"))
     access_key_id: str | None = field(default_factory=lambda: _env("R2_ACCESS_KEY_ID"))
@@ -129,6 +158,11 @@ class Settings:
     # for development, CI and quota-exhausted dry runs. Always surfaced in the UI.
     provider_mode: str = field(default_factory=lambda: _env("PROVIDER_MODE", "offline") or "offline")
     gemini: GeminiConfig = field(default_factory=GeminiConfig)
+    cloudflare: CloudflareImageConfig = field(default_factory=CloudflareImageConfig)
+    # Capabilities can be split across vendors: ``PROVIDER_MODE=gemini`` with
+    # ``IMAGE_PROVIDER=cloudflare`` narrates with Gemini TTS and draws with
+    # Workers AI. An empty value means "follow PROVIDER_MODE".
+    image_provider: str = field(default_factory=lambda: _env("IMAGE_PROVIDER", "") or "")
 
     # --- storage --------------------------------------------------------------
     storage_backend: str = field(default_factory=lambda: _env("STORAGE_BACKEND", "local") or "local")
@@ -211,6 +245,20 @@ class Settings:
             )
         if self.provider_mode not in {"gemini", "offline"}:
             warnings.append(f"Unknown PROVIDER_MODE {self.provider_mode!r}; expected gemini or offline.")
+        if self.image_provider and self.image_provider not in {"gemini", "cloudflare", "offline"}:
+            warnings.append(
+                f"Unknown IMAGE_PROVIDER {self.image_provider!r}; expected gemini, cloudflare or offline."
+            )
+        if self.image_provider == "cloudflare" and not self.cloudflare.configured:
+            warnings.append(
+                "IMAGE_PROVIDER=cloudflare but CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN are "
+                "incomplete; illustration jobs will block rather than fall back to another vendor."
+            )
+        if self.image_provider == "cloudflare" and self.provider_mode == "offline":
+            warnings.append(
+                "IMAGE_PROVIDER=cloudflare with PROVIDER_MODE=offline: research, vision and "
+                "narration stay simulated while illustrations are real."
+            )
         if self.storage_backend == "r2" and not self.r2.configured:
             warnings.append(
                 "STORAGE_BACKEND=r2 but R2 credentials are incomplete; uploads will fail "

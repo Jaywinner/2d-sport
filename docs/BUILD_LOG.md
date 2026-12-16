@@ -189,3 +189,48 @@ and record the first live QA report here.
   and the rendered page showed the deleted-state copy.
 - **Remaining.** Nothing outstanding for this change.
 
+
+### Provider split: Gemini narration with Cloudflare Workers AI illustrations
+
+The pilot exposed the honest gap between the offline dry run and real output:
+placeholder artwork and espeak-ng narration. Fixing that turned into a provider
+decision, because checking current pricing showed the two capabilities are not
+free in the same place — Gemini TTS is "free of charge" on the free tier, while
+every Gemini image model is listed as "Not available" there.
+
+- **Implemented.** `IMAGE_PROVIDER` selects the illustration vendor independently
+  of `PROVIDER_MODE`, so the production setup is Gemini (research, script,
+  storyboard, vision, narration) plus Cloudflare Workers AI (illustrations).
+  `app/providers/cloudflare.py` talks to
+  `POST /accounts/{id}/ai/run/{model}`, handles both the JSON reply shape and raw
+  image bytes, sends `width`/`height` only to models that accept them, uses
+  multipart plus reference images for `flux-2-*`, fits prompts to Cloudflare's
+  2048-character cap while keeping the head and the style tail, and maps 401/403
+  to a credentials block and 429 to a quota block instead of retrying forever.
+  Seeds are derived from scene id and attempt, so a retry varies while a re-run
+  does not drift.
+- **Also changed.** `ProviderBundle.is_simulated` now follows the providers
+  themselves rather than the mode string, so a mixed setup is reported honestly;
+  episodes expose a `providers` object naming the vendor behind each asset;
+  illustration filenames follow the real mime type (Workers AI returns JPEG);
+  the prompt builder now warns the model that the frame is centre-cropped to
+  16:9, because `flux-1-schnell` only emits square images.
+- **Files.** `backend/app/providers/cloudflare.py` (new),
+  `backend/app/providers/__init__.py`, `backend/app/providers/base.py`,
+  `backend/app/settings.py`, `backend/app/art.py`,
+  `backend/app/pipeline/illustrations.py`, `backend/app/main.py`,
+  `backend/tests/test_cloudflare_provider.py` (new, 13 tests),
+  `backend/tests/test_provider_selection.py` (new, 7 tests),
+  `frontend/app/episodes/[id]/page.tsx`, `frontend/app/admin/page.tsx`,
+  `.env.example`, `README.md`, `docs/DEPLOYMENT.md`.
+- **Tests.** Full suite: 69 passed, 1 skipped. The Cloudflare tests run the
+  provider against a real local HTTP server, so the wire format (bearer token,
+  JSON vs multipart body, size parameters, prompt fitting, error mapping) is
+  asserted on actual bytes rather than on a mock. `tsc --noEmit` clean.
+- **Unverified.** No Cloudflare or Gemini credentials exist in this environment,
+  so no live Workers AI image has been produced yet. The adapter is tested
+  against the documented request and response shapes, not against the live
+  service. First real run is the acceptance test.
+- **Remaining.** Produce one episode with `PROVIDER_MODE=gemini
+  IMAGE_PROVIDER=cloudflare` once the keys are set, then compare the illustration
+  QA scores and the narration against the dry run.

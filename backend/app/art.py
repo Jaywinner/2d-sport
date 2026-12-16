@@ -125,6 +125,11 @@ def build_illustration_prompt(
         "Deliver a single 16:9 illustration at 1920x1080, no text of any kind, ready to be "
         "animated with slow camera moves."
     )
+    parts.append(
+        "If the image model can only produce a square frame, keep every important element "
+        "(faces, the ball, tactical labels) inside the central horizontal band and leave the "
+        "top and bottom sixth free of critical detail: the frame is centre-cropped to 16:9."
+    )
     if reference_notes:
         parts.append(f"CHARACTER REFERENCE NOTES: {reference_notes}")
     if feedback and attempt > 1:

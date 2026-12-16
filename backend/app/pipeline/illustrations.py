@@ -116,6 +116,16 @@ def inspect_and_record(
     return inspection
 
 
+def _extension(mime_type: str) -> str:
+    """Keep the stored filename honest: Workers AI returns JPEG, Gemini returns PNG."""
+    return {
+        "image/jpeg": ".jpg",
+        "image/jpg": ".jpg",
+        "image/webp": ".webp",
+        "image/png": ".png",
+    }.get((mime_type or "").lower(), ".png")
+
+
 def generate_scene_illustration(ctx: StageContext, scene: dict[str, Any]) -> dict[str, Any]:
     scene_id = scene["scene_id"]
     existing = approved_illustration(ctx, scene_id)
@@ -148,7 +158,7 @@ def generate_scene_illustration(ctx: StageContext, scene: dict[str, Any]) -> dic
             },
         )
         illustration_id = uuid.uuid4().hex
-        filename = f"{scene_id}_attempt{attempt}.png"
+        filename = f"{scene_id}_attempt{attempt}{_extension(image.mime_type)}"
         key = assets.save_bytes(
             ctx.conn,
             ctx.episode_id,

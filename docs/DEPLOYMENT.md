@@ -128,6 +128,9 @@ full list with defaults is in `.env.example`. The ones that matter for a deploy:
 | `BACKEND_API_TOKEN` | Shared secret between the BFF and the API |
 | `PUBLIC_BASE_URL`, `ALLOWED_ORIGINS` | Absolute URLs and CORS |
 | `PROVIDER_MODE=offline\|gemini` | Offline is a real dry run; Gemini produces real content |
+| `IMAGE_PROVIDER=gemini\|cloudflare\|offline` | Where illustrations come from; empty follows `PROVIDER_MODE` |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Workers AI credentials (free plan, no card) |
+| `CLOUDFLARE_IMAGE_MODEL`, `CLOUDFLARE_IMAGE_STEPS` | Workers AI model id and diffusion steps |
 | `GEMINI_API_KEY`, `GEMINI_TEXT_MODEL`, `GEMINI_IMAGE_MODEL`, `GEMINI_TTS_MODEL`, `GEMINI_VISION_MODEL` | Live providers; verify each model's capabilities before enabling |
 | `STORAGE_BACKEND=local\|r2` | Media backend |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_ENDPOINT` | R2 credentials |
@@ -138,6 +141,30 @@ full list with defaults is in `.env.example`. The ones that matter for a deploy:
 
 Never put secrets in the frontend environment. The browser only ever receives
 `NEXT_PUBLIC_*` values, and this project needs none.
+
+### The free-first production combination
+
+```bash
+PROVIDER_MODE=gemini          # research, script, storyboard, image QA, narration
+GEMINI_API_KEY=...            # free tier; Gemini TTS is free of charge there
+IMAGE_PROVIDER=cloudflare     # illustrations, 10,000 Neurons/day on Workers Free
+CLOUDFLARE_ACCOUNT_ID=...
+CLOUDFLARE_API_TOKEN=...      # "Workers AI" permission only
+```
+
+Gemini image models are not on the free tier — Google lists them as "Not
+available" — so keeping `IMAGE_PROVIDER=cloudflare` is what makes the whole
+pipeline free. If Workers AI quota runs out mid-episode the job blocks and says
+so; it does not quietly spend money elsewhere.
+
+Two operational notes:
+
+* Workers AI resets its Neuron allowance at 00:00 UTC. A blocked illustration
+  stage can be resumed with **Retry** after the reset; nothing is lost.
+* `flux-1-schnell` returns square frames, which the renderer centre-crops to
+  16:9. If compositions come back too tight, set
+  `CLOUDFLARE_IMAGE_MODEL=@cf/bytedance/stable-diffusion-xl-lightning`, which
+  accepts `width`/`height` and returns true 16:9. Verify the id first.
 
 ## 5. Operating from the phone only
 

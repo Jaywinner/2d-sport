@@ -25,6 +25,7 @@ type Episode = {
   video_duration_sec: number | null;
   storage_bytes: number;
   provider_mode: string;
+  providers: {mode: string; images: string[]; narration: string[]; simulated: boolean};
   is_pilot: boolean;
   error: string | null;
   deleted_at: string | null;
@@ -196,13 +197,22 @@ export default function EpisodePage() {
         </div>
       </header>
 
-      {episode.provider_mode !== 'gemini' ? (
+      {episode.providers?.simulated ? (
         <Banner tone="warn" title="Produced in dry-run mode">
-          This episode was generated with offline providers. No research, image generation or
-          narration came from Gemini. Switch PROVIDER_MODE to gemini with a valid key for real
-          production.
+          Some or all of this episode came from offline providers
+          {episode.providers.images.length ? ` (images: ${episode.providers.images.join(', ')})` : ''}
+          {episode.providers.narration.length
+            ? ` (narration: ${episode.providers.narration.join(', ')})`
+            : ''}
+          . Research and artwork are simulated, not generated. Set PROVIDER_MODE=gemini and
+          IMAGE_PROVIDER=cloudflare with real credentials for production output.
         </Banner>
-      ) : null}
+      ) : (
+        <p className="text-xs uppercase tracking-[0.18em] text-navy/45">
+          Illustrations: {episode.providers?.images.join(', ') || '—'} · Narration:{' '}
+          {episode.providers?.narration.join(', ') || '—'}
+        </p>
+      )}
       {error ? <Banner tone="danger" title="Problem">{error}</Banner> : null}
       {episode.error ? <Banner tone="danger" title="Pipeline reported">{episode.error}</Banner> : null}
 

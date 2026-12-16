@@ -260,8 +260,40 @@ def _episode_summary(row: dict[str, Any], conn) -> dict[str, Any]:
         "storage_bytes": assets.episode_bytes(conn, row["id"]),
         "deleted_at": row["deleted_at"],
         "provider_mode": row["provider_mode"],
+        "providers": _episode_providers(row, conn),
         "is_pilot": bool(row["is_pilot"]),
         "error": row["error"],
+    }
+
+
+def _episode_providers(row: dict[str, Any], conn) -> dict[str, Any]:
+    """Which vendor actually produced this episode's assets.
+
+    ``provider_mode`` alone is no longer the whole story: narration can come from
+    Gemini while illustrations come from Cloudflare Workers AI, so the UI reads the
+    providers recorded against the stored assets.
+    """
+
+    def distinct(table: str) -> list[str]:
+        try:
+            rows = conn.execute(
+                f"SELECT DISTINCT provider FROM {table} WHERE episode_id=? AND provider IS NOT NULL",
+                (row["id"],),
+            ).fetchall()
+        except Exception:  # pragma: no cover - older database without the column
+            return []
+        return sorted({r["provider"] for r in rows if r["provider"]})
+
+    images = distinct("illustrations")
+    narration = distinct("narration_segments")
+    simulated = row["provider_mode"] != "gemini" or any(
+        name.startswith("offline") for name in images + narration
+    )
+    return {
+        "mode": row["provider_mode"],
+        "images": images,
+        "narration": narration,
+        "simulated": simulated,
     }
 
 
