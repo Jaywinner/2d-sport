@@ -102,6 +102,27 @@ def check_gemini(settings, failures: list[str], *, with_narration: bool) -> None
     else:
         _ok(f"text model {settings.gemini.text_model} replied: {answer.strip()[:40]!r}")
 
+    # The pipeline's research and storyboard stages depend on schema-constrained
+    # output, which fails differently from plain text.
+    try:
+        structured = text.generate_json(
+            "Name one football tactic and how many outfield players it typically uses.",
+            schema={
+                "type": "object",
+                "properties": {
+                    "tactic": {"type": "string"},
+                    "players": {"type": "integer"},
+                },
+                "required": ["tactic", "players"],
+            },
+            max_output_tokens=200,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _fail(f"structured output with {settings.gemini.text_model} failed: {exc}")
+        failures.append("gemini-json")
+    else:
+        _ok(f"structured output returned {structured}")
+
     sample = _probe_image()
     try:
         verdict = vision.inspect_image(

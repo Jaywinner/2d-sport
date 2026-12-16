@@ -60,12 +60,12 @@ class GeminiConfig:
         or ""
     )
     api_version: str = field(default_factory=lambda: _env("GEMINI_API_VERSION", "v1beta") or "v1beta")
-    text_model: str = field(default_factory=lambda: _env("GEMINI_TEXT_MODEL", "gemini-2.5-flash") or "")
+    text_model: str = field(default_factory=lambda: _env("GEMINI_TEXT_MODEL", "gemini-3.5-flash") or "")
     vision_model: str = field(
-        default_factory=lambda: _env("GEMINI_VISION_MODEL", "gemini-2.5-flash") or ""
+        default_factory=lambda: _env("GEMINI_VISION_MODEL", "gemini-3.5-flash") or ""
     )
     image_model: str = field(
-        default_factory=lambda: _env("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image") or ""
+        default_factory=lambda: _env("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image") or ""
     )
     tts_model: str = field(
         default_factory=lambda: _env("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts") or ""
