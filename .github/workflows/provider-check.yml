@@ -20,6 +20,11 @@ on:
         type: boolean
         required: false
         default: false
+      schemas:
+        description: Also send the pipeline's production schemas (catches schema rejections)
+        type: boolean
+        required: false
+        default: true
       list_models:
         description: Print every Gemini model this key can see, then stop
         type: boolean
@@ -60,6 +65,7 @@ jobs:
           set -o pipefail
           args=(--aspect "${{ inputs.aspect }}")
           if [ "${{ inputs.skip_narration }}" = "true" ]; then args+=(--skip-narration); fi
+          if [ "${{ inputs.schemas }}" = "true" ]; then args+=(--schemas); fi
           if [ "${{ inputs.list_models }}" = "true" ]; then args+=(--list-models); fi
           python scripts/verify_providers.py "${args[@]}" | tee "$RUNNER_TEMP/report.txt"
           # The script exits non-zero on failure; assert the verdict too so a masked

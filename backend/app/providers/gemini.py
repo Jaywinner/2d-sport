@@ -46,32 +46,40 @@ from .base import (
 )
 
 # Gemini's responseSchema accepts an OpenAPI-subset of JSON Schema and rejects the
-# request outright for a keyword it does not know ("Unknown name
-# 'exclusiveMinimum' ... Cannot find field"), so the schema is filtered against a
-# whitelist rather than a blacklist. Anything dropped only loosens validation:
-# the pipeline still validates the reply against the full schema afterwards.
+# whole request for anything it does not like: an unknown keyword ("Unknown name
+# 'exclusiveMinimum'") or a schema it judges too expensive to constrain ("too many
+# states for serving", which numeric bounds, array length limits and long enums all
+# provoke). So the schema is filtered against a whitelist of structural keywords and
+# only the cheapest value constraints survive.
+#
+# Filtering only loosens what the provider enforces; the pipeline still validates
+# every reply against the full pydantic model afterwards.
 _SCHEMA_KEYWORDS = {
     "type",
     "format",
-    "title",
     "description",
     "nullable",
     "enum",
     "items",
     "properties",
     "required",
-    "minItems",
-    "maxItems",
-    "minimum",
-    "maximum",
     "propertyOrdering",
-    "default",
-    "example",
 }
+_MAX_ENUM_VALUES = 6
+_MAX_ENUM_LENGTH = 24
+_MAX_DESCRIPTION = 160
+
+
+def _keep_enum(values: Any) -> bool:
+    if not isinstance(values, list) or not values:
+        return False
+    return len(values) <= _MAX_ENUM_VALUES and all(
+        isinstance(value, str) and len(value) <= _MAX_ENUM_LENGTH for value in values
+    )
 
 
 def sanitize_schema(value: Any) -> Any:
-    """Reduce a JSON Schema to the keywords Gemini accepts.
+    """Reduce a JSON Schema to what Gemini will accept.
 
     ``properties`` is a map of arbitrary field names, so its keys are kept as they
     are: a field called ``oneOf`` is data, not a keyword.
@@ -85,6 +93,11 @@ def sanitize_schema(value: Any) -> Any:
     for key, item in value.items():
         if key == "properties" and isinstance(item, dict):
             cleaned[key] = {name: sanitize_schema(schema) for name, schema in item.items()}
+        elif key == "enum":
+            if _keep_enum(item):
+                cleaned[key] = item
+        elif key == "description" and isinstance(item, str):
+            cleaned[key] = item[:_MAX_DESCRIPTION]
         elif key in _SCHEMA_KEYWORDS:
             cleaned[key] = sanitize_schema(item)
     return cleaned

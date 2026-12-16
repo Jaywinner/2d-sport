@@ -190,6 +190,39 @@ def _probe_image() -> bytes:
     return buffer.getvalue()
 
 
+def check_production_schemas(settings, failures: list[str]) -> None:
+    """Send the schemas the pipeline actually uses.
+
+    Gemini rejects a schema it considers too expensive, and it does so per schema,
+    so a small toy schema can pass while the research or storyboard stage fails
+    minutes into a render. These calls are cheap and catch that in seconds.
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+    from app.providers import get_providers
+    from app.schemas import (
+        IMAGE_INSPECTION_SCHEMA,
+        RESEARCH_SCHEMA,
+        SCRIPT_SCHEMA,
+        STORYBOARD_SCHEMA,
+    )
+
+    text = get_providers().text
+    probes = [
+        ("research", RESEARCH_SCHEMA, "Return a minimal research brief as JSON."),
+        ("script", SCRIPT_SCHEMA, "Return a one-section script as JSON."),
+        ("storyboard", STORYBOARD_SCHEMA, "Return a one-scene storyboard as JSON."),
+        ("image-inspection", IMAGE_INSPECTION_SCHEMA, "Return a passing inspection as JSON."),
+    ]
+    for name, schema, prompt in probes:
+        try:
+            text.generate_json(prompt, schema=schema, max_output_tokens=1200)
+        except Exception as exc:  # noqa: BLE001
+            _fail(f"{name} schema rejected: {exc}")
+            failures.append(f"schema-{name}")
+        else:
+            _ok(f"{name} schema accepted")
+
+
 def check_cloudflare(settings, failures: list[str], aspect: str) -> None:
     print("Cloudflare Workers AI")
     if settings.image_provider != "cloudflare":
@@ -242,6 +275,11 @@ def main() -> int:
     parser.add_argument("--aspect", default="16:9", help="aspect ratio for the test image")
     parser.add_argument("--skip-narration", action="store_true", help="skip the TTS call")
     parser.add_argument(
+        "--schemas",
+        action="store_true",
+        help="also send the pipeline's production schemas, which fail separately",
+    )
+    parser.add_argument(
         "--list-models",
         action="store_true",
         help="print every Gemini model this key can see, then exit",
@@ -266,6 +304,8 @@ def main() -> int:
     failures: list[str] = []
 
     check_gemini(settings, failures, with_narration=not args.skip_narration)
+    if args.schemas:
+        check_production_schemas(settings, failures)
     check_cloudflare(settings, failures, args.aspect)
 
     if failures:

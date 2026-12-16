@@ -207,10 +207,11 @@ def test_persistent_empty_replies_stop_after_three_attempts():
     assert len(client.bodies) == 3
 
 
-def test_schema_filter_keeps_field_names_and_drops_unknown_keywords():
-    """Gemini 400s on a keyword it does not know, so the filter is a whitelist.
+def test_schema_filter_keeps_structure_and_drops_expensive_constraints():
+    """Gemini rejects unknown keywords and cheap-looking-but-expensive constraints.
 
-    A field literally named like a keyword is data and must survive.
+    Numeric bounds and array limits are what it calls "too many states for serving",
+    so they go; field names that happen to look like keywords are data and stay.
     """
     from app.providers.gemini import sanitize_schema
 
@@ -221,7 +222,14 @@ def test_schema_filter_keeps_field_names_and_drops_unknown_keywords():
         "properties": {
             "oneOf": {"type": "string"},
             "score": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
-            "tags": {"type": "array", "items": {"type": "string"}, "uniqueItems": True},
+            "tags": {
+                "type": "array",
+                "items": {"type": "string"},
+                "maxItems": 40,
+                "uniqueItems": True,
+            },
+            "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+            "note": {"type": "string", "description": "x" * 400},
         },
         "required": ["score"],
     }
@@ -230,8 +238,20 @@ def test_schema_filter_keeps_field_names_and_drops_unknown_keywords():
         "type": "object",
         "properties": {
             "oneOf": {"type": "string"},
-            "score": {"type": "number", "maximum": 100},
+            "score": {"type": "number"},
             "tags": {"type": "array", "items": {"type": "string"}},
+            "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+            "note": {"type": "string", "description": "x" * 160},
         },
         "required": ["score"],
     }
+
+
+def test_schema_filter_drops_long_enums():
+    """A long enum is one of the documented causes of "too many states"."""
+    from app.providers.gemini import sanitize_schema
+
+    long_enum = {"type": "string", "enum": ["a" * 40, "b" * 40]}
+    many_enum = {"type": "string", "enum": [f"v{i}" for i in range(12)]}
+    assert sanitize_schema(long_enum) == {"type": "string"}
+    assert sanitize_schema(many_enum) == {"type": "string"}
