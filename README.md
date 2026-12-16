@@ -205,6 +205,18 @@ deliberately bad first illustration was rejected and regenerated.
 
 ---
 
+### Show it to someone in one command
+
+```bash
+ADMIN_PASSWORD=choose-something WEB_PORT=12000 API_PORT=12001 \
+  ./scripts/serve-live.sh
+```
+
+That runs the API, the worker and the dashboard together on the offline providers, so
+no credentials are needed. Put a tunnel or reverse proxy in front of `WEB_PORT` and the
+studio is reachable from a phone. This script lives as long as the shell that started
+it; for something you intend to keep, deploy with `docs/DEPLOYMENT.md`.
+
 ## 9. Known limitations
 
 * **Gemini is unverified.** The adapters follow the documented REST shapes but no
