@@ -63,7 +63,7 @@ for var in IMAGE_PROVIDER GEMINI_API_KEY GEMINI_BASE_URL GEMINI_API_VERSION \
   [[ -n "${!var:-}" ]] && common_env+=("$var=${!var}")
 done
 
-echo "providers: mode=$PROVIDER_MODE image=${IMAGE_PROVIDER:-follows mode}"
+echo "providers: mode=${PROVIDER_MODE:-offline} image=${IMAGE_PROVIDER:-follows mode}"
 
 echo "api      : http://127.0.0.1:$API_PORT"
 echo "dashboard: $PUBLIC_URL"
