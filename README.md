@@ -192,7 +192,7 @@ Once deployed, your laptop can be off. The worker holds the job queue.
 ```bash
 cd backend
 . .venv/bin/activate
-python -m pytest                 # 48 fast tests: auth, storage, retention, QA, API
+python -m pytest                 # 49 fast tests: auth, storage, retention, QA, API
 RUN_E2E=1 python -m pytest tests/test_pipeline_e2e.py   # real render + QA (~100s)
 ```
 

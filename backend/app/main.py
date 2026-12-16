@@ -489,6 +489,12 @@ def delete_episode_media(episode_id: str, user: dict[str, Any] = Depends(require
             "stage_detail=?, updated_at=? WHERE id=?",
             (iso(), f"Media deleted by {user['email']}", iso(), episode_id),
         )
+        # Rows stay for the QA and review history, but the files are gone, so
+        # nothing should keep handing out a key that cannot be opened.
+        conn.execute("UPDATE illustrations SET storage_key=NULL WHERE episode_id=?", (episode_id,))
+        conn.execute(
+            "UPDATE narration_segments SET storage_key=NULL WHERE episode_id=?", (episode_id,)
+        )
         conn.execute(
             "INSERT INTO job_events(episode_id, level, message, created_at) VALUES(?,?,?,?)",
             (episode_id, "warn", f"Media deleted on request by {user['email']}", iso()),

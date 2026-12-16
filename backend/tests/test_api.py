@@ -105,6 +105,32 @@ def test_delete_now_removes_objects(env, client, db):
     assert row["deleted_at"] is not None
 
 
+def test_delete_now_stops_handing_out_dead_asset_keys(env, client, db):
+    """Deleting media must not leave the API advertising files that no longer exist."""
+    from app import assets
+
+    episode_id = _create(client).json()["id"]
+    image_key = assets.save_bytes(db, episode_id, "illustration", "S01.png", b"i" * 16, "image/png")
+    audio_key = assets.save_bytes(db, episode_id, "narration", "S01.mp3", b"a" * 16, "audio/mpeg")
+    db.execute(
+        "INSERT INTO illustrations(id, episode_id, scene_id, attempt, prompt, status, storage_key, created_at) "
+        "VALUES('ill-1', ?, 'S01', 1, 'prompt', 'APPROVED', ?, '2026-01-01T00:00:00+00:00')",
+        (episode_id, image_key),
+    )
+    db.execute(
+        "INSERT INTO narration_segments(episode_id, scene_id, voice, text, text_hash, storage_key, duration_sec, created_at) "
+        "VALUES(?, 'S01', 'Kore', 'Why does everyone copy it?', 'hash', ?, 8.0, '2026-01-01T00:00:00+00:00')",
+        (episode_id, audio_key),
+    )
+
+    db.execute("UPDATE jobs SET status='COMPLETED' WHERE episode_id=?", (episode_id,))
+    assert client.post(f"/api/episodes/{episode_id}/delete-now", headers=AUTH).status_code == 200
+
+    detail = client.get(f"/api/episodes/{episode_id}", headers=AUTH).json()
+    assert [item["storage_key"] for item in detail["illustrations"]] == [None]
+    assert [item["storage_key"] for item in detail["narration"]] == [None]
+
+
 def test_delete_now_is_blocked_while_rendering(env, client, db):
     from app import assets
 

@@ -151,7 +151,7 @@ code path exists, so nothing can publish itself.
 ## Current test status
 
 ```
-backend:  pytest                     48 passed, 1 skipped
+backend:  pytest                     49 passed, 1 skipped
 backend:  RUN_E2E=1 pytest e2e       1 passed (real render + QA, ~2 min)
 frontend: npm run build              passed (type-checked, 8 routes)
 remotion: npx tsc --noEmit           passed
@@ -170,3 +170,22 @@ docker:   backend + frontend images  built, pipeline and web smoke-tested
 
 Deploy to a free-tier VM with an R2 bucket, run one episode with `PROVIDER_MODE=gemini`,
 and record the first live QA report here.
+
+### Post-build polish: deleted media must not look like a broken render
+
+- **Implemented.** After `delete-now`, illustration and narration rows keep their
+  QA/review history but lose their `storage_key`, so the API stops advertising
+  files that no longer exist. The episode page says the media was deleted instead
+  of "No rendered video yet", hides approve/regenerate/save once the files are
+  gone, and shows a "File no longer stored" tile rather than a broken image.
+- **Files.** `backend/app/main.py` (delete path), `backend/tests/test_api.py`
+  (`test_delete_now_stops_handing_out_dead_asset_keys`), `backend/tests/conftest.py`
+  (pins `ADMIN_EMAIL`, clears `GEMINI_API_KEY` so the suite cannot inherit a
+  developer shell), `frontend/app/episodes/[id]/page.tsx`, `scripts/preflight.py`,
+  `docs/DEPLOYMENT.md`, `README.md`, `CONTRIBUTING.md`.
+- **Tests.** Full suite: 49 passed, 1 skipped. Frontend: `tsc --noEmit` clean and
+  `next build` succeeds. Live check on a fresh offline pilot: 30 objects deleted,
+  video and illustration URLs went 200 → 404, 0 files left, QA report retained,
+  and the rendered page showed the deleted-state copy.
+- **Remaining.** Nothing outstanding for this change.
+

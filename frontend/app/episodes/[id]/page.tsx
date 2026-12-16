@@ -174,6 +174,7 @@ export default function EpisodePage() {
   const videoQa = detail.qa_reports.filter((report) => report.kind === 'video').slice(-1)[0];
   const canApprove = episode.status === 'AWAITING_APPROVAL' && ['PASS', 'PASS_WITH_WARNINGS'].includes(episode.qa_verdict ?? '');
   const videoSrc = episode.video_key ? `/api/media/${episode.video_key}` : null;
+  const mediaGone = Boolean(episode.deleted_at);
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 sm:py-8 space-y-5">
@@ -320,7 +321,9 @@ export default function EpisodePage() {
               </div>
             ) : (
               <Empty>
-                No rendered video yet. The worker is at “{episode.stage_detail ?? episode.status}”.
+                {mediaGone
+                  ? 'The media for this episode has been deleted. Nothing can be downloaded any more.'
+                  : `No rendered video yet. The worker is at “${episode.stage_detail ?? episode.status}”.`}
               </Empty>
             )}
           </Card>
@@ -381,8 +384,15 @@ export default function EpisodePage() {
                               alt={`${scene.title} attempt ${illustration.attempt}`}
                               className="w-full aspect-video object-cover"
                               loading="lazy"
+                              onError={(event) => {
+                                event.currentTarget.style.display = 'none';
+                              }}
                             />
-                          ) : null}
+                          ) : (
+                            <div className="flex aspect-video items-center justify-center bg-navy/5 text-xs text-navy/45">
+                              File no longer stored
+                            </div>
+                          )}
                           <figcaption className="p-2 text-xs space-y-1">
                             <div className="flex items-center justify-between">
                               <span className="font-bold uppercase tracking-[0.1em]">
@@ -413,7 +423,10 @@ export default function EpisodePage() {
                               </p>
                             ) : null}
                             <div className="flex flex-wrap gap-1 pt-1">
-                              {!['APPROVED', 'MANUAL_APPROVED'].includes(illustration.status) ? (
+                              {mediaGone ? (
+                                <span className="text-navy/50">Media deleted</span>
+                              ) : null}
+                              {!mediaGone && !['APPROVED', 'MANUAL_APPROVED'].includes(illustration.status) ? (
                                 <button
                                   className="btn btn-ghost !min-h-8 !py-1 !px-2 !text-[0.6rem]"
                                   disabled={busy !== null}
@@ -428,25 +441,29 @@ export default function EpisodePage() {
                                   Approve
                                 </button>
                               ) : null}
-                              <button
-                                className="btn btn-ghost !min-h-8 !py-1 !px-2 !text-[0.6rem]"
-                                disabled={busy !== null}
-                                onClick={() =>
-                                  act('review', `/episodes/${id}/illustrations/${illustration.id}/review`, {
-                                    action: 'regenerate',
-                                    note: note || null,
-                                  })
-                                }
-                              >
-                                Regenerate
-                              </button>
-                              <a
-                                className="btn btn-ghost !min-h-8 !py-1 !px-2 !text-[0.6rem]"
-                                href={`/api/media/${illustration.storage_key}`}
-                                download
-                              >
-                                Save
-                              </a>
+                              {!mediaGone ? (
+                                <>
+                                  <button
+                                    className="btn btn-ghost !min-h-8 !py-1 !px-2 !text-[0.6rem]"
+                                    disabled={busy !== null}
+                                    onClick={() =>
+                                      act('review', `/episodes/${id}/illustrations/${illustration.id}/review`, {
+                                        action: 'regenerate',
+                                        note: note || null,
+                                      })
+                                    }
+                                  >
+                                    Regenerate
+                                  </button>
+                                  <a
+                                    className="btn btn-ghost !min-h-8 !py-1 !px-2 !text-[0.6rem]"
+                                    href={`/api/media/${illustration.storage_key}`}
+                                    download
+                                  >
+                                    Save
+                                  </a>
+                                </>
+                              ) : null}
                             </div>
                           </figcaption>
                         </figure>
