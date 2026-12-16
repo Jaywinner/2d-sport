@@ -115,3 +115,48 @@ def test_episode_reports_which_provider_produced_each_asset(db, episode_id):
     # than inventing a vendor.
     assert providers["narration"] == []
     assert providers["simulated"] is True  # the episode itself ran in offline mode
+
+
+def test_thinking_config_matches_model_family():
+    """Gemini 3+ uses thinkingLevel, 2.5 uses thinkingBudget, older models neither.
+
+    Sending the wrong key is a 400, and leaving thinking on silently empties short
+    replies by spending the output budget before the answer.
+    """
+    from app.providers.gemini import _thinking_config
+    from app.settings import GeminiConfig
+
+    config = GeminiConfig(api_key="k", thinking_level="low", thinking_budget=0)
+    assert _thinking_config(config, "gemini-3.5-flash") == {"thinkingLevel": "low"}
+    assert _thinking_config(config, "gemini-4-neon") == {"thinkingLevel": "low"}
+    assert _thinking_config(config, "gemini-2.5-flash-preview-tts") == {"thinkingBudget": 0}
+    assert _thinking_config(config, "gemma-4-31b-it") == {}
+
+
+def test_thinking_config_can_be_left_to_the_server():
+    from app.providers.gemini import _thinking_config
+    from app.settings import GeminiConfig
+
+    config = GeminiConfig(api_key="k", thinking_level="default")
+    assert _thinking_config(config, "gemini-3.5-flash") == {}
+
+
+def test_max_tokens_without_text_is_reported_as_a_budget_problem():
+    from app.providers.base import ProviderError
+    from app.providers.gemini import _parse_json
+
+    payload = {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": []}}]}
+    with pytest.raises(ProviderError) as excinfo:
+        _parse_json(payload)
+    assert "output budget" in str(excinfo.value)
+
+
+def test_structured_reply_survives_a_code_fence():
+    from app.providers.gemini import _parse_json
+
+    payload = {
+        "candidates": [
+            {"content": {"parts": [{"text": '```json\n{"tactic": "gegenpress"}\n```'}]}}
+        ]
+    }
+    assert _parse_json(payload) == {"tactic": "gegenpress"}

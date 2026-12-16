@@ -176,15 +176,50 @@ def _strip_code_fence(text: str) -> str:
     return cleaned.strip()
 
 
-def _parse_json(text: str) -> dict[str, Any]:
+def _thinking_config(config: GeminiConfig, model: str) -> dict[str, Any]:
+    """Ask for minimal reasoning on the models that reason before answering.
+
+    Gemini 3 and later spend output tokens on thinking by default, which silently
+    eats a small ``maxOutputTokens`` and returns empty text. Older 2.5 models use
+    ``thinkingBudget``; newer ones use ``thinkingLevel``. Sending the wrong key is
+    a 400, so the two are chosen by model family and can be overridden.
+    """
+    level = (config.thinking_level or "").strip().lower()
+    family = model.split("/")[-1]
+    if family.startswith(("gemini-3", "gemini-4")):
+        return {"thinkingLevel": level} if level and level != "default" else {}
+    if family.startswith("gemini-2.5"):
+        return {"thinkingBudget": config.thinking_budget}
+    return {}
+
+
+def _parse_json(payload: dict[str, Any]) -> dict[str, Any]:
+    text = extract_text(payload)
+    candidates = payload.get("candidates") or []
+    finish = candidates[0].get("finishReason") if candidates else None
+    if finish == "MAX_TOKENS" and not text:
+        raise ProviderError(
+            "Gemini exhausted its output budget before answering "
+            "(thinking tokens count towards maxOutputTokens); raise the budget "
+            "or lower GEMINI_THINKING_LEVEL",
+            retryable=False,
+        )
+    if not text:
+        raise ProviderError("Gemini returned an empty reply", retryable=True)
+    return _parse_json_text(text)
+
+
+def _parse_json_text(text: str) -> dict[str, Any]:
     cleaned = _strip_code_fence(text)
     try:
         parsed = json.loads(cleaned)
     except json.JSONDecodeError:
         start, end = cleaned.find("{"), cleaned.rfind("}")
         if start == -1 or end == -1 or end <= start:
+            preview = cleaned[:160].replace("\n", " ")
             raise ProviderError(
-                "Gemini did not return JSON for a structured request", retryable=False
+                f"Gemini did not return JSON for a structured request: {preview!r}",
+                retryable=False,
             )
         try:
             parsed = json.loads(cleaned[start : end + 1])
@@ -229,6 +264,7 @@ class GeminiTextProvider(TextProvider):
         system: str | None,
         schema: dict[str, Any] | None,
         max_output_tokens: int | None,
+        model: str,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -241,6 +277,9 @@ class GeminiTextProvider(TextProvider):
             generation["responseSchema"] = sanitize_schema(schema)
         if max_output_tokens:
             generation["maxOutputTokens"] = max_output_tokens
+        thinking = _thinking_config(self.client.config, model)
+        if thinking:
+            generation["thinkingConfig"] = thinking
         if generation:
             body["generationConfig"] = generation
         return body
@@ -254,11 +293,16 @@ class GeminiTextProvider(TextProvider):
         model: str | None = None,
         max_output_tokens: int | None = None,
     ) -> dict[str, Any]:
+        chosen = model or self.client.config.text_model
         body = self._body(
-            prompt, system=system, schema=schema, max_output_tokens=max_output_tokens
+            prompt,
+            system=system,
+            schema=schema,
+            max_output_tokens=max_output_tokens,
+            model=chosen,
         )
-        payload = self.client.generate_content(model or self.client.config.text_model, body)
-        return _parse_json(extract_text(payload))
+        payload = self.client.generate_content(chosen, body)
+        return _parse_json(payload)
 
     def generate_text(
         self,
@@ -268,8 +312,15 @@ class GeminiTextProvider(TextProvider):
         model: str | None = None,
         max_output_tokens: int | None = None,
     ) -> str:
-        body = self._body(prompt, system=system, schema=None, max_output_tokens=max_output_tokens)
-        payload = self.client.generate_content(model or self.client.config.text_model, body)
+        chosen = model or self.client.config.text_model
+        body = self._body(
+            prompt,
+            system=system,
+            schema=None,
+            max_output_tokens=max_output_tokens,
+            model=chosen,
+        )
+        payload = self.client.generate_content(chosen, body)
         return extract_text(payload)
 
 
@@ -312,7 +363,7 @@ class GeminiVisionProvider(VisionProvider):
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
         payload = self.client.generate_content(model or self.client.config.vision_model, body)
-        return _parse_json(extract_text(payload))
+        return _parse_json(payload)
 
 
 class GeminiImageProvider(ImageProvider):

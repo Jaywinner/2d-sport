@@ -71,6 +71,14 @@ class GeminiConfig:
         default_factory=lambda: _env("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts") or ""
     )
     tts_voice: str = field(default_factory=lambda: _env("GEMINI_TTS_VOICE", "Kore") or "Kore")
+    # Gemini 3+ reasons before answering unless told otherwise, which spends output
+    # tokens and can empty a short reply. 2.5 models use a numeric budget instead.
+    thinking_level: str = field(
+        default_factory=lambda: _env("GEMINI_THINKING_LEVEL", "low") or "low"
+    )
+    thinking_budget: int = field(
+        default_factory=lambda: _env_int("GEMINI_THINKING_BUDGET", 0)
+    )
     request_timeout: int = field(default_factory=lambda: _env_int("GEMINI_REQUEST_TIMEOUT", 180))
 
     @property

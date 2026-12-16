@@ -94,7 +94,7 @@ def check_gemini(settings, failures: list[str], *, with_narration: bool) -> None
     # A real call is the only proof: model ids can be aliases that the catalogue
     # does not list, and listing does not prove the capability.
     try:
-        answer = text.generate_text("Reply with the single word: ready", max_output_tokens=16)
+        answer = text.generate_text("Reply with the single word: ready", max_output_tokens=64)
     except Exception as exc:  # noqa: BLE001 - report, do not crash the check
         _fail(f"text model {settings.gemini.text_model} failed: {exc}")
         _suggest(settings.gemini.text_model, available)
@@ -115,7 +115,7 @@ def check_gemini(settings, failures: list[str], *, with_narration: bool) -> None
                 },
                 "required": ["tactic", "players"],
             },
-            max_output_tokens=200,
+            max_output_tokens=800,
         )
     except Exception as exc:  # noqa: BLE001
         _fail(f"structured output with {settings.gemini.text_model} failed: {exc}")
