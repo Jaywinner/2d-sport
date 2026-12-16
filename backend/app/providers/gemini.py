@@ -45,33 +45,49 @@ from .base import (
     VisionProvider,
 )
 
-# Gemini accepts an OpenAPI-subset of JSON Schema. These keys are rejected or
-# ignored, so they are stripped before the schema is sent.
-_UNSUPPORTED_SCHEMA_KEYS = {
-    "$schema",
-    "$id",
-    "$defs",
-    "$ref",
-    "additionalProperties",
-    "definitions",
-    "allOf",
-    "oneOf",
-    "anyOf",
-    "not",
+# Gemini's responseSchema accepts an OpenAPI-subset of JSON Schema and rejects the
+# request outright for a keyword it does not know ("Unknown name
+# 'exclusiveMinimum' ... Cannot find field"), so the schema is filtered against a
+# whitelist rather than a blacklist. Anything dropped only loosens validation:
+# the pipeline still validates the reply against the full schema afterwards.
+_SCHEMA_KEYWORDS = {
+    "type",
+    "format",
+    "title",
+    "description",
+    "nullable",
+    "enum",
+    "items",
+    "properties",
+    "required",
+    "minItems",
+    "maxItems",
+    "minimum",
+    "maximum",
+    "propertyOrdering",
+    "default",
+    "example",
 }
 
 
 def sanitize_schema(value: Any) -> Any:
-    """Strip JSON Schema keywords that Gemini's responseSchema does not accept."""
-    if isinstance(value, dict):
-        return {
-            key: sanitize_schema(item)
-            for key, item in value.items()
-            if key not in _UNSUPPORTED_SCHEMA_KEYS
-        }
-    if isinstance(value, list):
-        return [sanitize_schema(item) for item in value]
-    return value
+    """Reduce a JSON Schema to the keywords Gemini accepts.
+
+    ``properties`` is a map of arbitrary field names, so its keys are kept as they
+    are: a field called ``oneOf`` is data, not a keyword.
+    """
+    if not isinstance(value, dict):
+        if isinstance(value, list):
+            return [sanitize_schema(item) for item in value]
+        return value
+
+    cleaned: dict[str, Any] = {}
+    for key, item in value.items():
+        if key == "properties" and isinstance(item, dict):
+            cleaned[key] = {name: sanitize_schema(schema) for name, schema in item.items()}
+        elif key in _SCHEMA_KEYWORDS:
+            cleaned[key] = sanitize_schema(item)
+    return cleaned
 
 
 class GeminiClient:

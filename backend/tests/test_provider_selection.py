@@ -205,3 +205,33 @@ def test_persistent_empty_replies_stop_after_three_attempts():
     with pytest.raises(ProviderError):
         GeminiTextProvider(client).generate_text("hi", max_output_tokens=64)
     assert len(client.bodies) == 3
+
+
+def test_schema_filter_keeps_field_names_and_drops_unknown_keywords():
+    """Gemini 400s on a keyword it does not know, so the filter is a whitelist.
+
+    A field literally named like a keyword is data and must survive.
+    """
+    from app.providers.gemini import sanitize_schema
+
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "$defs": {"x": {"type": "string"}},
+        "properties": {
+            "oneOf": {"type": "string"},
+            "score": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
+            "tags": {"type": "array", "items": {"type": "string"}, "uniqueItems": True},
+        },
+        "required": ["score"],
+    }
+    cleaned = sanitize_schema(schema)
+    assert cleaned == {
+        "type": "object",
+        "properties": {
+            "oneOf": {"type": "string"},
+            "score": {"type": "number", "maximum": 100},
+            "tags": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["score"],
+    }
