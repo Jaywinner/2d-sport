@@ -97,6 +97,7 @@ def check_gemini(settings, failures: list[str], *, with_narration: bool) -> None
         answer = text.generate_text("Reply with the single word: ready", max_output_tokens=16)
     except Exception as exc:  # noqa: BLE001 - report, do not crash the check
         _fail(f"text model {settings.gemini.text_model} failed: {exc}")
+        _suggest(settings.gemini.text_model, available)
         failures.append("gemini-text")
     else:
         _ok(f"text model {settings.gemini.text_model} replied: {answer.strip()[:40]!r}")
@@ -115,6 +116,7 @@ def check_gemini(settings, failures: list[str], *, with_narration: bool) -> None
         )
     except Exception as exc:  # noqa: BLE001
         _fail(f"vision model {settings.gemini.vision_model} failed: {exc}")
+        _suggest(settings.gemini.vision_model, available)
         failures.append("gemini-vision")
     else:
         _ok(f"vision model {settings.gemini.vision_model} inspected a test image: {verdict}")
@@ -144,6 +146,14 @@ def check_gemini(settings, failures: list[str], *, with_narration: bool) -> None
                 f"image model {settings.gemini.image_model} is not in the catalogue; "
                 "Gemini image models are not on the free tier"
             )
+
+
+def _suggest(configured: str, available: set[str]) -> None:
+    """Point at the closest catalogue entries when a model id is rejected."""
+    stem = configured.split("-")[0]
+    candidates = sorted(m for m in available if m.startswith(stem))[:12]
+    if candidates:
+        _warn(f"catalogue has: {', '.join(candidates)}")
 
 
 def _probe_image() -> bytes:
@@ -185,7 +195,7 @@ def check_cloudflare(settings, failures: list[str], aspect: str) -> None:
 
     _ok(
         f"{image.model} returned {len(image.data)} bytes of {image.mime_type} "
-        f"(seed {image.metadata.get('seed')})"
+        f"(params: {', '.join(image.metadata.get('params') or [])})"
     )
     suffix = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(
         image.mime_type, "bin"
@@ -210,10 +220,28 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--aspect", default="16:9", help="aspect ratio for the test image")
     parser.add_argument("--skip-narration", action="store_true", help="skip the TTS call")
+    parser.add_argument(
+        "--list-models",
+        action="store_true",
+        help="print every Gemini model this key can see, then exit",
+    )
     args = parser.parse_args()
 
     settings = get_settings()
     print(f"PROVIDER_MODE={settings.provider_mode} IMAGE_PROVIDER={settings.image_provider or '(follow mode)'}")
+
+    if args.list_models:
+        if not settings.gemini.configured:
+            print("GEMINI_API_KEY is not set")
+            return 1
+        names, error = _list_models(settings)
+        if error:
+            print(error)
+            return 1
+        for name in sorted(names):
+            print(name)
+        return 0
+
     failures: list[str] = []
 
     check_gemini(settings, failures, with_narration=not args.skip_narration)
