@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import io
+import shutil
 from pathlib import Path
 
+import pytest
 from PIL import Image, ImageDraw
+
+# These tests exercise real FFmpeg. A container without it should skip loudly rather
+# than fail, so the suite still means something on a minimal image.
+pytestmark = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="ffmpeg and ffprobe are required for video QA tests",
+)
 
 
 def _frames(tmp_path: Path, count: int) -> list[str]:

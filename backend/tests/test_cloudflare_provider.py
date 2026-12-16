@@ -42,6 +42,9 @@ class _Recorder:
         self.body = b""
         self.status = 200
         self.payload: dict | bytes | None = None
+        # Scripted (status, payload) sequence, consumed one per request.
+        self.script: list[tuple[int, dict | bytes]] = []
+        self.requests: list[bytes] = []
 
     def as_json(self) -> dict:
         assert "json" in self.content_type, self.content_type
@@ -49,6 +52,15 @@ class _Recorder:
 
     def as_text(self) -> str:
         return self.body.decode("utf-8", errors="replace")
+
+
+@pytest.fixture(autouse=True)
+def _clear_learned_params():
+    from app.providers import cloudflare
+
+    cloudflare._LEARNED_PARAMS.clear()
+    yield
+    cloudflare._LEARNED_PARAMS.clear()
 
 
 @pytest.fixture()
@@ -61,13 +73,17 @@ def recorder():
             state.headers = {k.lower(): v for k, v in self.headers.items()}
             state.content_type = state.headers.get("content-type", "")
             state.body = self.rfile.read(length)
-            if isinstance(state.payload, bytes):
-                body = state.payload
+            state.requests.append(state.body)
+            status, payload = (
+                state.script.pop(0) if state.script else (state.status, state.payload)
+            )
+            if isinstance(payload, bytes):
+                body = payload
                 mime = "image/jpeg"
             else:
-                body = json.dumps(state.payload or {}).encode()
+                body = json.dumps(payload or {}).encode()
                 mime = "application/json"
-            self.send_response(state.status)
+            self.send_response(status)
             self.send_header("content-type", mime)
             self.send_header("content-length", str(len(body)))
             self.end_headers()
@@ -108,8 +124,8 @@ def test_json_model_request_and_base64_reply(recorder):
     body = recorder.as_json()
     assert body["prompt"].startswith("A flat vector illustration")
     assert body["steps"] == 4
-    assert isinstance(body["seed"], int)
-    # flux has no width/height parameters: sending them is an error on Workers AI.
+    # flux-1-schnell rejects both `seed` and `width`/`height`; sending them is a 400.
+    assert "seed" not in body
     assert "width" not in body and "height" not in body
 
 
@@ -140,6 +156,7 @@ def test_multipart_model_sends_reference_images(recorder):
     body = recorder.as_text()
     assert 'name="prompt"' in body
     assert 'name="input_image"' in body
+    assert 'name="seed"' not in body
 
 
 def test_prompt_is_fitted_to_the_2048_character_cap(recorder):
@@ -193,15 +210,44 @@ def test_reply_without_an_image_is_an_error(recorder):
         _provider(recorder).generate("pitch")
 
 
-def test_seed_is_stable_per_scene_and_changes_on_retry(recorder):
-    recorder.payload = {"result": {"image": base64.b64encode(JPEG).decode()}}
+def test_unsupported_parameter_is_dropped_and_remembered(recorder):
+    """Cloudflare answers 400 naming the offending property; the call must survive.
+
+    This is the real failure seen on flux-1-schnell, which rejected `seed` with
+    "Additional or unevaluated properties '/seed' ... not allowed".
+    """
+    good = {"result": {"image": base64.b64encode(JPEG).decode()}}
+    recorder.script = [
+        (400, {"errors": [{"message": "AiError: Bad input: Error: Additional or unevaluated properties '/steps' at '/' not allowed"}]}),
+        (200, good),
+        (200, good),
+    ]
     provider = _provider(recorder)
-    provider.generate("pitch", scene_meta={"scene_id": "S03", "attempt": 1})
-    first = recorder.as_json()["seed"]
-    provider.generate("pitch", scene_meta={"scene_id": "S03", "attempt": 1})
-    assert recorder.as_json()["seed"] == first
-    provider.generate("pitch", scene_meta={"scene_id": "S03", "attempt": 2})
-    assert recorder.as_json()["seed"] != first
+    first = provider.generate("pitch")
+    assert first.data == JPEG
+    assert "steps" not in recorder.requests[-1].decode() or b"steps" not in recorder.requests[-1]
+
+    # The second scene must not pay the discovery request again.
+    provider.generate("pitch")
+    assert len(recorder.requests) == 3
+
+
+def test_unrelated_400_is_not_retried_forever(recorder):
+    recorder.script = [
+        (400, {"errors": [{"message": "AiError: prompt is required"}]}),
+    ]
+    with pytest.raises(ProviderError) as excinfo:
+        _provider(recorder).generate("pitch")
+    assert "400" in str(excinfo.value)
+    assert len(recorder.requests) == 1
+
+
+def test_rejected_property_parser_handles_several_names():
+    from app.providers.cloudflare import _rejected_properties
+
+    detail = "Bad input: Additional or unevaluated properties '/seed', '/width' at '/' not allowed"
+    assert _rejected_properties(detail) == {"seed", "width"}
+    assert _rejected_properties("AiError: prompt is required") == set()
 
 
 def test_client_is_reused_when_injected(recorder):

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from typing import Any
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
@@ -39,9 +40,37 @@ def _fail(message: str) -> None:
     print(f"  FAIL  {message}")
 
 
-def check_gemini(settings, failures: list[str], *, with_narration: bool) -> None:
+def _list_models(settings) -> tuple[set[str], str | None]:
+    """Every model name the key can see, following pagination.
+
+    The catalogue is informational: a model id can work without appearing in this
+    list, so absence is a warning and only a real call proves availability.
+    """
     import httpx
 
+    names: set[str] = set()
+    token: str | None = None
+    url = f"{settings.gemini.base_url.rstrip('/')}/{settings.gemini.api_version}/models"
+    for _ in range(10):
+        params: dict[str, Any] = {"key": settings.gemini.api_key, "pageSize": 1000}
+        if token:
+            params["pageToken"] = token
+        try:
+            response = httpx.get(url, params=params, timeout=30)
+        except httpx.HTTPError as exc:
+            return names, f"could not reach the Gemini API: {exc}"
+        if response.status_code != 200:
+            return names, f"model list returned {response.status_code}: {response.text[:160]}"
+        payload = response.json()
+        for entry in payload.get("models", []):
+            names.add(str(entry.get("name", "")).removeprefix("models:"))
+        token = payload.get("nextPageToken")
+        if not token:
+            break
+    return names, None
+
+
+def check_gemini(settings, failures: list[str], *, with_narration: bool) -> None:
     print("Gemini")
     if not settings.gemini.configured:
         if settings.provider_mode == "gemini":
@@ -51,54 +80,83 @@ def check_gemini(settings, failures: list[str], *, with_narration: bool) -> None
             _warn("GEMINI_API_KEY is not set, skipping")
         return
 
-    url = f"{settings.gemini.base_url.rstrip('/')}/{settings.gemini.api_version}/models"
+    available, error = _list_models(settings)
+    if error:
+        _fail(error)
+        failures.append("gemini")
+        return
+    _ok(f"API key accepted; {len(available)} models visible")
+
+    from app.providers.gemini import build_gemini_providers
+
+    text, vision, image, tts = build_gemini_providers(settings.gemini)
+
+    # A real call is the only proof: model ids can be aliases that the catalogue
+    # does not list, and listing does not prove the capability.
     try:
-        response = httpx.get(url, params={"key": settings.gemini.api_key}, timeout=30)
-    except httpx.HTTPError as exc:
-        _fail(f"could not reach the Gemini API: {exc}")
-        failures.append("gemini")
-        return
-    if response.status_code != 200:
-        _fail(f"model list returned {response.status_code}: {response.text[:160]}")
-        failures.append("gemini")
-        return
-    _ok("API key accepted")
+        answer = text.generate_text("Reply with the single word: ready", max_output_tokens=16)
+    except Exception as exc:  # noqa: BLE001 - report, do not crash the check
+        _fail(f"text model {settings.gemini.text_model} failed: {exc}")
+        failures.append("gemini-text")
+    else:
+        _ok(f"text model {settings.gemini.text_model} replied: {answer.strip()[:40]!r}")
 
-    available = {
-        m.get("name", "").removeprefix("models:")
-        for m in response.json().get("models", [])
-    }
-    wanted = {
-        "text": settings.gemini.text_model,
-        "vision": settings.gemini.vision_model,
-        "tts": settings.gemini.tts_model,
-    }
-    if settings.image_provider in ("", "gemini"):
-        wanted["image"] = settings.gemini.image_model
-    for capability, model in wanted.items():
-        if model in available:
-            _ok(f"{capability} model {model} is available")
-        else:
-            _fail(f"{capability} model {model} is not available to this key")
-            failures.append(f"gemini-{capability}")
-
-    if with_narration and "tts" in wanted and wanted["tts"] in available:
-        from app.providers.gemini import build_gemini_providers
-
-        _, _, _, tts = build_gemini_providers(settings.gemini)
-        try:
-            audio = tts.synthesize("Football is a game of space.", voice=settings.gemini.tts_voice)
-        except Exception as exc:  # noqa: BLE001 - report, do not crash the check
-            _fail(f"narration synthesis failed: {exc}")
-            failures.append("gemini-tts")
-            return
-        _ok(
-            f"narration synthesised: {len(audio.data)} bytes, {audio.mime_type}, "
-            f"voice {audio.voice}"
+    sample = _probe_image()
+    try:
+        verdict = vision.inspect_image(
+            sample,
+            mime_type="image/png",
+            prompt="Count the shapes. Reply as JSON: {\"shapes\": <int>, \"colour\": \"<name>\"}",
+            schema={
+                "type": "object",
+                "properties": {"shapes": {"type": "integer"}, "colour": {"type": "string"}},
+                "required": ["shapes", "colour"],
+            },
         )
-        out = Path("/tmp/provider-check-narration.wav")
-        out.write_bytes(audio.data)
-        _ok(f"sample written to {out}")
+    except Exception as exc:  # noqa: BLE001
+        _fail(f"vision model {settings.gemini.vision_model} failed: {exc}")
+        failures.append("gemini-vision")
+    else:
+        _ok(f"vision model {settings.gemini.vision_model} inspected a test image: {verdict}")
+
+    if with_narration:
+        try:
+            audio = tts.synthesize(
+                "Football is a game of space, and space is created by movement.",
+                voice=settings.gemini.tts_voice,
+            )
+        except Exception as exc:  # noqa: BLE001
+            _fail(f"narration model {settings.gemini.tts_model} failed: {exc}")
+            failures.append("gemini-tts")
+        else:
+            out = Path("/tmp/provider-check-narration.wav")
+            out.write_bytes(audio.data)
+            _ok(
+                f"narration synthesised: {len(audio.data)} bytes, {audio.mime_type}, "
+                f"voice {audio.voice} -> {out}"
+            )
+
+    if settings.image_provider in ("", "gemini"):
+        if settings.gemini.image_model in available:
+            _ok(f"image model {settings.gemini.image_model} is listed for this key")
+        else:
+            _warn(
+                f"image model {settings.gemini.image_model} is not in the catalogue; "
+                "Gemini image models are not on the free tier"
+            )
+
+
+def _probe_image() -> bytes:
+    """A tiny deterministic PNG, so the vision check needs no fixture file."""
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw
+
+    buffer = BytesIO()
+    image = Image.new("RGB", (64, 64), (31, 52, 70))
+    ImageDraw.Draw(image).rectangle((16, 16, 48, 48), fill=(225, 169, 75))
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
 
 
 def check_cloudflare(settings, failures: list[str], aspect: str) -> None:

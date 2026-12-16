@@ -22,7 +22,6 @@ scene brief and the style tail survive, the middle is trimmed.
 from __future__ import annotations
 
 import base64
-import random
 from typing import Any
 
 import httpx
@@ -32,10 +31,26 @@ from .base import GeneratedImage, ImageProvider, ProviderError, ProviderUnavaila
 
 PROMPT_LIMIT = 2048
 
-# Models that accept an explicit output size. Anything else gets the model's
-# native resolution and the renderer centre-crops to 16:9.
+# Workers AI validates each model against its own JSON schema and rejects unknown
+# properties outright ("Additional or unevaluated properties '/seed' ... not
+# allowed"). The schemas are not uniform and they change, so this table is a
+# starting point rather than the truth: `_negotiate_params` drops whatever the
+# model complains about and remembers the answer for the rest of the process.
 _SIZED_MODELS = ("stable-diffusion", "sdxl", "dreamshaper", "lightning")
 _MULTIPART_MODELS = ("flux-2",)
+
+# Parameters a model family is documented to accept, beyond `prompt`.
+_FAMILY_PARAMS: dict[str, set[str]] = {
+    "flux-1": {"steps"},
+    "stable-diffusion": {"width", "height", "num_steps"},
+    "sdxl": {"width", "height", "num_steps"},
+    "dreamshaper": {"width", "height", "num_steps"},
+    "lightning": {"width", "height", "num_steps"},
+}
+
+# Per-model overrides discovered at runtime, so a rejected property costs one extra
+# request per process instead of one per scene.
+_LEARNED_PARAMS: dict[str, set[str]] = {}
 
 
 def _is_sized(model: str) -> bool:
@@ -44,6 +59,34 @@ def _is_sized(model: str) -> bool:
 
 def _is_multipart(model: str) -> bool:
     return any(marker in model for marker in _MULTIPART_MODELS)
+
+
+def _family_params(model: str) -> set[str]:
+    if model in _LEARNED_PARAMS:
+        return set(_LEARNED_PARAMS[model])
+    for family, params in _FAMILY_PARAMS.items():
+        if family in model:
+            return set(params)
+    return set()
+
+
+def _rejected_properties(detail: str) -> set[str]:
+    """Names of parameters Cloudflare said it does not accept.
+
+    The message reads "Additional or unevaluated properties '/seed' at '/' not
+    allowed", sometimes with several names separated by commas.
+    """
+    marker = "properties"
+    if marker not in detail:
+        return set()
+    fragment = detail.split(marker, 1)[1]
+    fragment = fragment.split(" at ", 1)[0]
+    names = set()
+    for chunk in fragment.replace('"', "'").split(","):
+        name = chunk.strip().strip("'/ ").strip()
+        if name and name.replace("_", "").isalnum() and not name[0].isdigit():
+            names.add(name)
+    return names
 
 
 def fit_prompt(prompt: str, limit: int = PROMPT_LIMIT) -> str:
@@ -105,30 +148,14 @@ class CloudflareImageProvider(ImageProvider):
             if len(text) + len(avoid) + 1 <= PROMPT_LIMIT:
                 text = f"{text}\n{avoid}"
 
-        seed = _seed_for(scene_meta)
         headers = {"Authorization": f"Bearer {self.config.api_token}"}
         client = self._request_client()
         owns_client = self._client is None
+        multipart = bool(_is_multipart(chosen_model) or reference_images)
 
         try:
-            if _is_multipart(chosen_model) or reference_images:
-                response = client.post(
-                    self.endpoint,
-                    headers=headers,
-                    data={"prompt": text, "seed": str(seed)},
-                    files=[
-                        ("input_image", (f"reference{i}", data, mime))
-                        for i, (data, mime) in enumerate(reference_images or [])
-                    ],
-                )
-            else:
-                body: dict[str, Any] = {"prompt": text, "seed": seed}
-                if _is_sized(chosen_model):
-                    width, height = _size_for(aspect_ratio)
-                    body.update({"width": width, "height": height})
-                else:
-                    body["steps"] = self.config.steps
-                response = client.post(self.endpoint, headers=headers, json=body)
+            response, sent = self._post(client, headers, chosen_model, text, aspect_ratio,
+                                        reference_images, multipart)
         except httpx.HTTPError as exc:
             raise ProviderError(f"Cloudflare Workers AI request failed: {exc}") from exc
         finally:
@@ -158,18 +185,69 @@ class CloudflareImageProvider(ImageProvider):
             mime_type=mime,
             model=chosen_model,
             provider=self.name,
-            metadata={"aspect_ratio": aspect_ratio, "seed": seed},
+            metadata={"aspect_ratio": aspect_ratio, "params": sorted(sent)},
         )
 
+    def _post(
+        self,
+        client: httpx.Client,
+        headers: dict[str, str],
+        model: str,
+        text: str,
+        aspect_ratio: str,
+        reference_images: list[tuple[bytes, str]] | None,
+        multipart: bool,
+    ) -> tuple[httpx.Response, set[str]]:
+        """POST once, and re-POST without any parameter the model refuses.
 
-def _seed_for(scene_meta: dict[str, Any] | None) -> int:
-    """Stable seed per scene so a retry varies, but a re-run does not drift wildly."""
-    if not scene_meta:
-        return random.randint(1, 2**31 - 1)
-    scene_id = str(scene_meta.get("scene_id", ""))
-    attempt = int(scene_meta.get("attempt", 1) or 1)
-    digits = "".join(ch for ch in scene_id if ch.isdigit()) or "0"
-    return (int(digits) * 7919 + attempt * 104729) % (2**31 - 1) or 1
+        Cloudflare validates against a per-model schema and answers 400 with the
+        offending property names. Guessing the schema wrong once per process is
+        acceptable; doing it per scene is not, so the accepted set is cached.
+        """
+        allowed = _family_params(model)
+        width, height = _size_for(aspect_ratio)
+        sent: set[str] = set()
+
+        for _ in range(3):
+            fields: dict[str, Any] = {}
+            if "steps" in allowed:
+                fields["steps"] = self.config.steps
+            if "num_steps" in allowed:
+                fields["num_steps"] = self.config.steps
+            if _is_sized(model):
+                if "width" in allowed:
+                    fields["width"] = width
+                if "height" in allowed:
+                    fields["height"] = height
+
+            if multipart:
+                data = {"prompt": text, **{k: str(v) for k, v in fields.items()}}
+                response = client.post(
+                    self.endpoint,
+                    headers=headers,
+                    data=data,
+                    files=[
+                        ("input_image", (f"reference{i}", payload, mime))
+                        for i, (payload, mime) in enumerate(reference_images or [])
+                    ],
+                )
+            else:
+                response = client.post(
+                    self.endpoint, headers=headers, json={"prompt": text, **fields}
+                )
+
+            sent = {"prompt", *fields}
+            if response.status_code != 400:
+                _LEARNED_PARAMS[model] = allowed
+                return response, sent
+
+            rejected = _rejected_properties(_error_detail(response))
+            rejected &= allowed
+            if not rejected:
+                return response, sent
+            allowed -= rejected
+
+        return response, sent
 
 
 def _size_for(aspect_ratio: str) -> tuple[int, int]:
