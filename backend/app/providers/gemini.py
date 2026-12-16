@@ -27,6 +27,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import time
 import wave
 from typing import Any
 
@@ -97,11 +98,27 @@ class GeminiClient:
         }
 
     def generate_content(self, model: str, body: dict[str, Any]) -> dict[str, Any]:
-        try:
-            with httpx.Client(timeout=self.config.request_timeout) as client:
-                response = client.post(self.endpoint(model), headers=self._headers(), json=body)
-        except httpx.HTTPError as exc:
-            raise ProviderError(f"Gemini request failed: {exc}") from exc
+        """POST once, retrying transport failures that are worth retrying.
+
+        Long generations (a full research brief, a 16k-token storyboard) can exceed
+        a single read timeout on a busy free-tier key, and a timeout says nothing
+        about whether the request was valid, so it is retried rather than failed.
+        """
+        response = None
+        for attempt in range(self.config.transport_attempts):
+            try:
+                with httpx.Client(timeout=self.config.request_timeout) as client:
+                    response = client.post(
+                        self.endpoint(model), headers=self._headers(), json=body
+                    )
+                break
+            except (httpx.ReadTimeout, httpx.ConnectError, httpx.RemoteProtocolError) as exc:
+                if attempt + 1 >= self.config.transport_attempts:
+                    raise ProviderError(f"Gemini request failed: {exc}") from exc
+                time.sleep(2 * (attempt + 1))
+            except httpx.HTTPError as exc:
+                raise ProviderError(f"Gemini request failed: {exc}") from exc
+        assert response is not None
 
         if response.status_code == 200:
             try:
@@ -301,8 +318,7 @@ class GeminiTextProvider(TextProvider):
             max_output_tokens=max_output_tokens,
             model=chosen,
         )
-        payload = self.client.generate_content(chosen, body)
-        return _parse_json(payload)
+        return self._generate(chosen, body, parser=_parse_json)
 
     def generate_text(
         self,
@@ -320,8 +336,35 @@ class GeminiTextProvider(TextProvider):
             max_output_tokens=max_output_tokens,
             model=chosen,
         )
-        payload = self.client.generate_content(chosen, body)
-        return extract_text(payload)
+        return self._generate(chosen, body, parser=extract_text)
+
+
+    def _generate(self, model: str, body: dict[str, Any], *, parser):
+        """Send, and give a truncated reply more room instead of failing.
+
+        Gemini 3 spends output tokens on reasoning before it answers. A budget that
+        looked generous for the answer alone can therefore produce an empty
+        candidate, which is a budget problem rather than a bad prompt, so the
+        request is repeated with a larger budget before the pipeline sees an error.
+        """
+        generation = body.setdefault("generationConfig", {})
+        budget = int(generation.get("maxOutputTokens") or 0)
+        for step in range(3):
+            payload = self.client.generate_content(model, body)
+            try:
+                result = parser(payload)
+                # Plain text has no schema to fail on, so an empty answer is caught
+                # here rather than being returned as a blank script.
+                if isinstance(result, str) and not result.strip():
+                    raise ProviderError("Gemini returned an empty reply", retryable=True)
+                return result
+            except ProviderError as exc:
+                truncated = "output budget" in str(exc) or "empty reply" in str(exc)
+                if not truncated or step == 2:
+                    raise
+                budget = budget * 4 if budget else 4096
+                generation["maxOutputTokens"] = budget
+                generation["thinkingConfig"] = {"thinkingLevel": "minimal"}
 
 
 class GeminiVisionProvider(VisionProvider):

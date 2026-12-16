@@ -160,3 +160,48 @@ def test_structured_reply_survives_a_code_fence():
         ]
     }
     assert _parse_json(payload) == {"tactic": "gegenpress"}
+
+
+class _StubClient:
+    """Stands in for the HTTP client: replays payloads, counts calls."""
+
+    def __init__(self, payloads):
+        from app.settings import GeminiConfig
+
+        self.config = GeminiConfig(api_key="k", text_model="gemini-3.5-flash")
+        self.payloads = list(payloads)
+        self.bodies = []
+
+    def generate_content(self, model, body):
+        # Snapshot: the provider mutates its body between attempts, and the request
+        # that was actually sent is what this test is about.
+        import copy
+
+        self.bodies.append(copy.deepcopy(body))
+        return self.payloads.pop(0)
+
+
+def test_empty_reply_is_retried_with_a_larger_budget():
+    """A thinking model can spend the whole budget before answering; grow it."""
+    from app.providers.gemini import GeminiTextProvider
+
+    empty = {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": []}}]}
+    good = {"candidates": [{"content": {"parts": [{"text": "ready"}]}}]}
+    client = _StubClient([empty, good])
+    provider = GeminiTextProvider(client)
+
+    assert provider.generate_text("hi", max_output_tokens=64) == "ready"
+    assert client.bodies[0]["generationConfig"]["maxOutputTokens"] == 64
+    assert client.bodies[1]["generationConfig"]["maxOutputTokens"] == 256
+    assert client.bodies[1]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "minimal"}
+
+
+def test_persistent_empty_replies_stop_after_three_attempts():
+    from app.providers.base import ProviderError
+    from app.providers.gemini import GeminiTextProvider
+
+    empty = {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": []}}]}
+    client = _StubClient([empty, empty, empty, empty])
+    with pytest.raises(ProviderError):
+        GeminiTextProvider(client).generate_text("hi", max_output_tokens=64)
+    assert len(client.bodies) == 3

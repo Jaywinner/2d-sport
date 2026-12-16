@@ -79,7 +79,10 @@ class GeminiConfig:
     thinking_budget: int = field(
         default_factory=lambda: _env_int("GEMINI_THINKING_BUDGET", 0)
     )
-    request_timeout: int = field(default_factory=lambda: _env_int("GEMINI_REQUEST_TIMEOUT", 180))
+    transport_attempts: int = field(
+        default_factory=lambda: max(1, _env_int("GEMINI_TRANSPORT_ATTEMPTS", 2))
+    )
+    request_timeout: int = field(default_factory=lambda: _env_int("GEMINI_REQUEST_TIMEOUT", 600))
 
     @property
     def configured(self) -> bool:
