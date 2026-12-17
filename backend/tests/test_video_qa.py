@@ -96,3 +96,39 @@ def test_the_sampling_never_drops_the_final_scene():
     sampled = _sampled_scenes(scenes)
     assert len(sampled) <= 9
     assert sampled[-1]["scene_id"] == "S11"
+
+
+def test_the_mastered_mix_is_loud_enough_and_does_not_clip(tmp_path):
+    """Gemini narration measured -18.5 LUFS with a +0.3 dBTP peak: quiet and clipping
+    on inter-sample peaks. The mux now normalises, so the delivered file must land
+    near -16 LUFS with the peak below full scale."""
+    import re
+    import subprocess
+
+    from app import media
+
+    video = tmp_path / "v.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=160x90:d=3:r=15",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)],
+        check=True,
+    )
+    narration = tmp_path / "n.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=220:duration=3",
+         "-af", "volume=0.9", "-ar", "44100", str(narration)],
+        check=True,
+    )
+
+    target = media.mux_audio_tracks(str(video), str(narration), None, str(tmp_path / "out.mp4"))
+    measured = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostats", "-i", target,
+         "-af", "ebur128=peak=true", "-f", "null", "-"],
+        capture_output=True, text=True, check=True,
+    ).stderr
+    # ebur128 logs a running value per frame, so the summary is the last match
+    loudness = float(re.findall(r"I:\s+(-?\d+\.\d+) LUFS", measured)[-1])
+    peak = float(re.findall(r"Peak:\s+(-?\d+\.\d+) dBFS", measured)[-1])
+
+    assert -17.5 <= loudness <= -14.5, loudness
+    assert peak <= -1.0, peak

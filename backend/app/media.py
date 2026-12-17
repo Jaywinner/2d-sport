@@ -400,6 +400,13 @@ def detect_frozen_frames(video: str, *, duration: float = 3.0) -> float:
     return round(total, 2)
 
 
+# The master chain. A published episode is measured by a viewer's ears and by
+# YouTube's loudness target, so the mix is normalised to -16 LUFS with a -1.5 dBTP
+# ceiling: the Gemini narration alone measured -18.5 LUFS with a true peak of
+# +0.3 dBFS, which is quiet and clips on inter-sample peaks.
+MASTER_CHAIN = "loudnorm=I=-16:TP=-1.5:LRA=11"
+
+
 def mux_audio_tracks(
     video: str,
     narration: str,
@@ -431,7 +438,8 @@ def mux_audio_tracks(
                 "[1:a]asplit=2[nar][key];"
                 f"[2:a]volume={music_volume}[bed];"
                 "[bed][key]sidechaincompress=threshold=0.02:ratio=12:attack=15:release=350[ducked];"
-                "[nar][ducked]amix=inputs=2:duration=first:dropout_transition=0[a]"
+                "[nar][ducked]amix=inputs=2:duration=first:dropout_transition=0,"
+                f"{MASTER_CHAIN}[a]"
             ),
             "-map",
             "0:v",
@@ -459,6 +467,8 @@ def mux_audio_tracks(
             "0:v",
             "-map",
             "1:a",
+            "-af",
+            MASTER_CHAIN,
             "-c:v",
             "copy",
             "-c:a",
