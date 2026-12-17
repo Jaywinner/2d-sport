@@ -437,6 +437,74 @@ def mux_audio_tracks(
     return target
 
 
+def detect_silences(
+    path: str, *, noise_db: float = -35.0, min_duration: float = 0.28
+) -> list[tuple[float, float]]:
+    """Silence intervals ``(start, end)`` in an audio file, longest pauses first.
+
+    Used to cut a batched narration take back into per-scene clips: a TTS read of
+    several paragraphs leaves a pause at each paragraph break, which is a far more
+    honest scene boundary than splitting at a fixed character count.
+    """
+    settings = get_settings()
+    result = _run(
+        [
+            settings.ffmpeg_binary,
+            "-hide_banner",
+            "-nostats",
+            "-i",
+            path,
+            "-af",
+            f"silencedetect=noise={noise_db}dB:d={min_duration}",
+            "-f",
+            "null",
+            "-",
+        ],
+        timeout=600,
+    )
+    spans: list[tuple[float, float]] = []
+    start: float | None = None
+    for line in result.stderr.splitlines():
+        begin = re.search(r"silence_start:\s*(-?[\d.]+)", line)
+        if begin:
+            start = max(0.0, float(begin.group(1)))
+        end = re.search(r"silence_end:\s*([\d.]+)", line)
+        if end and start is not None:
+            spans.append((start, float(end.group(1))))
+            start = None
+    return spans
+
+
+def trim_audio(source: str, target: str, *, start: float, duration: float) -> str:
+    settings = get_settings()
+    Path(target).parent.mkdir(parents=True, exist_ok=True)
+    result = _run(
+        [
+            settings.ffmpeg_binary,
+            "-y",
+            "-ss",
+            f"{max(0.0, start):.3f}",
+            "-t",
+            f"{max(0.05, duration):.3f}",
+            "-i",
+            source,
+            "-ac",
+            "1",
+            "-ar",
+            "44100",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "128k",
+            target,
+        ],
+        timeout=300,
+    )
+    if result.returncode != 0 or not Path(target).exists():
+        raise MediaError(f"Audio trim failed: {result.stderr.strip()[:400]}")
+    return target
+
+
 def concat_audio(segments: list[str], target: str) -> str:
     settings = get_settings()
     if not segments:

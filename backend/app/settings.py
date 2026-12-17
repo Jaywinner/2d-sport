@@ -237,6 +237,11 @@ class Settings:
     job_max_attempts: int = field(default_factory=lambda: _env_int("JOB_MAX_ATTEMPTS", 2))
 
     # --- narration ------------------------------------------------------------
+    # Gemini TTS allows ten requests a day on the free tier, so narration is
+    # requested in takes of roughly this many characters and cut apart at the pauses.
+    narration_batch_chars: int = field(
+        default_factory=lambda: max(200, _env_int("NARRATION_BATCH_CHARS", 1800))
+    )
     narration_speed: float = field(default_factory=lambda: float(_env("NARRATION_SPEED", "1.0")))
     narration_style: str = field(
         default_factory=lambda: _env(
