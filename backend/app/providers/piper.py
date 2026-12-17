@@ -82,7 +82,7 @@ class PiperTTSProvider(TTSProvider):
         try:
             from piper.config import SynthesisConfig
 
-            syn_config = SynthesisConfig(length_scale=length_scale)
+            syn_config = SynthesisConfig(length_scale=length_scale, sentence_silence=0.06)
         except ImportError:  # older piper builds
             syn_config = None
         buffer = io.BytesIO()

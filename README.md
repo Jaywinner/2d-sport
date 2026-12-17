@@ -209,7 +209,7 @@ a live episode possible when every keyed free tier is spent:
 ```bash
 PROVIDER_MODE=free
 TEXT_PROVIDER=local               # llama.cpp + Qwen2.5-3B-Instruct on the CPU
-IMAGE_PROVIDER=pollinations       # pollinations.ai, keyless Flux
+IMAGE_PROVIDER=vector             # the studio's own vector illustrator
 TTS_PROVIDER=piper                # Piper neural voices, on the CPU
 VISION_PROVIDER=offline           # the rule-based inspector
 QUOTA_TEXT_PER_DAY=40             # local calls are not metered, this bounds the rest
@@ -221,12 +221,17 @@ swapped back to Gemini or Workers AI with one variable.
 
 - **Text** (`app/providers/local.py`): a quantised GGUF model served by llama.cpp on
   the worker's CPU. Free and unlimited, but slow — a research brief takes minutes,
-  not seconds — and blunter than Gemini. Download once with
+  not seconds — and blunter than Gemini. Because it cannot hold a whole script in one
+  reply, `app/pipeline/content.py` writes the script one beat at a time and assembles
+  the storyboard from those beats instead of asking the model to cut a script into
+  scenes. Download once with
   `scripts/fetch-free-models.sh`; set `LOCAL_LLM_MODEL` to move it.
-- **Images** (`app/providers/pollinations.py`): keyless Flux. The anonymous tier caps
-  the canvas and stamps a corner watermark that `nologo=true` does not remove, so the
-  provider crops the stamped band (7% off both dimensions, which keeps 16:9) and
-  records `watermark_crop` on the asset.
+- **Images** (`app/providers/vector.py`, drawn by `app/vector_studio.py`): the studio
+  draws its own illustrations as flat vector artwork in the channel palette —
+  touchline, crowd, stadium, tactics board, pitch, press desk, trophy. No network, no
+  key, no watermark, and the output matches the art direction by construction. A
+  scene costs 4–8 s and 0.6–1.0 MB. `IMAGE_PROVIDER=pollinations` (keyless Flux, with
+  a cropped watermark band) remains available as an alternative.
 - **Narration** (`app/providers/piper.py`): `en_GB-alan-medium`, a British documentary
   read. Speed is Piper's `length_scale`, so the studio's speed setting maps onto it.
 - **Inspection** (`app/providers/offline.py`): a rule-based inspector. It checks

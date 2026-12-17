@@ -165,6 +165,9 @@ def generate_scene_illustration(ctx: StageContext, scene: dict[str, Any]) -> dic
                 "round": ctx.correction_round,
                 "visual": scene.get("visual_description", ""),
                 "motif": scene.get("background"),
+                # The studio illustrator composes from the scene itself rather than
+                # from prose: subject, setting, characters and diagram all live here.
+                "scene": scene,
             },
         )
         illustration_id = uuid.uuid4().hex
@@ -268,6 +271,8 @@ def generate_scene_illustration(ctx: StageContext, scene: dict[str, Any]) -> dic
 
 def run_illustrations(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str, Any]:
     scenes = [scene.model_dump() for scene in storyboard.scenes]
+    for index, scene in enumerate(scenes):
+        scene["index"] = index
     ctx.enter("GENERATING_IMAGES", f"{len(scenes)} scenes to illustrate")
     results: list[dict[str, Any]] = []
     blocked: list[str] = []

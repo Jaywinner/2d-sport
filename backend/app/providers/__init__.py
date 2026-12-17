@@ -23,6 +23,7 @@ from .cloudflare import build_cloudflare_image_provider
 from .local import build_local_text_provider
 from .piper import build_piper_tts
 from .pollinations import build_pollinations_providers
+from .vector import build_vector_image_provider
 from .gemini import build_gemini_providers
 from .offline import build_offline_providers
 
@@ -54,22 +55,30 @@ def _build(kind: str):
         # Keyless live services: Pollinations for research, script and artwork,
         # local Piper for narration. Vision has no free keyless option, so the
         # rule-based inspector stays and the dashboard says so.
-        text, image = build_pollinations_providers(settings.pollinations)
+        text, _ = build_pollinations_providers(settings.pollinations)
         offline = build_offline_providers()
         tts = build_piper_tts(settings.piper) if settings.piper.available else offline[3]
-        return (text, offline[1], image, tts)
+        # Artwork is drawn, not diffused: the keyless image endpoints cap at
+        # 1024x576, watermark the frame and rate-limit, and upscaling that to
+        # 1080p is what made the first free episodes look soft.
+        return (text, offline[1], build_vector_image_provider(), tts)
     if kind == "local":
         # Local model for text, local Piper for narration; the other two slots are
         # stand-ins that are only used when a capability explicitly asks for them.
         offline = build_offline_providers()
         tts = build_piper_tts(settings.piper) if settings.piper.available else offline[3]
         return (build_local_text_provider(settings.local_llm), offline[1], offline[2], tts)
+    if kind == "vector":
+        # The studio's own illustrator. Only meaningful in the image slot.
+        offline = build_offline_providers()
+        return (offline[0], offline[1], build_vector_image_provider(), offline[3])
     if kind in {"offline", "cloudflare"}:
         # Workers AI serves images only; the rest of the tuple is a stand-in that is
         # never selected unless the image capability asks for it.
         return build_offline_providers()
     raise ValueError(
-        f"Unknown provider {kind!r}: use gemini, cloudflare (images), free or offline"
+        f"Unknown provider {kind!r}: use gemini, cloudflare (images), pollinations, "
+        "vector (images), local, free or offline"
     )
 
 
@@ -159,10 +168,17 @@ def _notice(bundle: ProviderBundle) -> str:
             if bundle.tts.name == "piper"
             else "narration is offline espeak — install a Piper voice for a real narrator"
         )
-        return (
-            "FREE MODE: research, script and illustrations come from Pollinations.AI "
-            f"(keyless, free), {narration}. {vision}"
+        source = (
+            "illustrations are drawn by the studio's own vector illustrator"
+            if bundle.image.name == "vector-studio"
+            else "illustrations come from Pollinations.AI"
         )
+        words = (
+            "research and script run on a local model"
+            if bundle.text.name == "local-llama"
+            else "research and script come from Pollinations.AI"
+        )
+        return f"FREE MODE: {words}, {source} (keyless, free), {narration}. {vision}"
     if bundle.is_simulated:
         return (
             "DRY RUN: offline providers in use. No external AI service is called and no "

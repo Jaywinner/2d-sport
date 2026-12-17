@@ -64,6 +64,44 @@ def duration_seconds(path: str) -> float:
     raise MediaError(f"Could not determine duration of {path}")
 
 
+def trim_silence_edges(source: str, target: str, *, threshold: str = "-45dB") -> str:
+    """Strip the lead-in and tail silence from a clip.
+
+    Each scene is narrated as its own take, and a take that starts with 200 ms of
+    silence and ends with 300 ms more puts half a second of dead air at every cut.
+    Removing the edges leaves only the padding the timeline adds, which is what
+    makes the narration run on instead of stopping and starting.
+    """
+    settings = get_settings()
+    Path(target).parent.mkdir(parents=True, exist_ok=True)
+    result = _run(
+        [
+            settings.ffmpeg_binary,
+            "-y",
+            "-i",
+            source,
+            "-af",
+            (
+                f"silenceremove=start_periods=1:start_threshold={threshold}:start_silence=0.05,"
+                f"areverse,silenceremove=start_periods=1:start_threshold={threshold}:"
+                "start_silence=0.05,areverse"
+            ),
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "128k",
+            target,
+        ]
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed to trim silence: {result.stderr[-400:]}")
+    return target
+
+
 def transcode_audio(source: str, target: str, *, bitrate: str = "128k") -> str:
     settings = get_settings()
     Path(target).parent.mkdir(parents=True, exist_ok=True)

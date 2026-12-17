@@ -419,3 +419,47 @@ test, not a publishable script. The rule-based inspector cannot see a wrong subj
 a watermark — it checks dimensions, flatness and colour, nothing semantic. Watermark
 removal is a crop, not a repair. Free-mode episodes are only labelled a dry run when
 text, images or narration are simulated.
+
+## Phase 12: story shape, drawn visuals and a narration that does not stop
+
+The first episodes produced by the keyless stack passed QA and were still wrong to
+watch: the narration was a list of unrelated facts, the pictures were photographic
+stock from an image API, and the voice restarted at every scene boundary.
+
+**The script is now built beat by beat.** A 3B model asked for a whole script in one
+JSON reply returns one short fact per section — the schema is satisfied and the story
+is not. `content.py` owns the beat plan (`BEATS`, `_beat_plan`) and asks for one beat
+at a time, passing a gist of what came before, exactly one research fact to write
+about, and the rule that the beat may not open with "But", "So" or "That is why".
+`_echoes` rejects a beat that mostly repeats the previous one and the writer moves to
+the next fact; a shorter line is kept rather than dropping the beat.
+
+**The storyboard is assembled, not re-sliced.** Asked to cut a script into scenes, the
+same model repeated one line and lost another. For local runs `_storyboard_from_sections`
+builds one scene per script beat: narration verbatim, a visual cue per beat type
+(`_VISUAL_CUES`), a human title per beat (`_BEAT_TITLES`), and on-screen labels taken
+from the proper nouns in the line.
+
+**Illustrations are drawn, not fetched.** `app/vector_studio.py` renders every scene
+as flat vector artwork with Pillow — touchline, crowd, stadium, tactics board, pitch
+with positional lanes, press desk, trophy — in the channel palette. `app/providers/vector.py`
+wraps it as an image provider, so `IMAGE_PROVIDER=vector` needs no network, no key and
+no quota, and the illustration pipeline keeps its inspection and regeneration steps.
+Render cost is 4–8 s and 0.6–1.0 MB per scene.
+
+**The narration runs on.** Each scene is its own take, so `media.trim_silence_edges`
+strips the lead-in and tail silence from every local clip before it is stored; the
+only pause left between scenes is the padding the timeline adds. A full 30 s episode
+now reports zero silences longer than 400 ms.
+
+**Tests.** Episode `f410b63e0286` (topic: *Why Everyone Wants to Play Like Pep
+Guardiola*) ran topic → research → five beats → five drawn scenes → narration →
+Remotion → video QA in 2 minutes and finished `PASS` at 100 with no warnings.
+`ffprobe` reads 30.37 s; download returned 12.7 MB; sampled frames show the touchline,
+board and pitch scenes with readable labels.
+
+**Known limitations.** A 3B model still writes short, general beats — five lines of
+about 13 words each, so a "60 second" request produces a 30 second test. The research
+brief cites plausible outlets rather than verified URLs. The drawn figures are simple
+flat characters, not portraits. Set `GEMINI_API_KEY` and the same pipeline uses
+Gemini for research, script, storyboard, narration and inspection with no code change.

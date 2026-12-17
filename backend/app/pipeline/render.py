@@ -25,11 +25,13 @@ from .context import StageContext
 from .illustrations import approved_illustration
 from .narration import narration_map
 
-SCENE_PADDING_SECONDS = 0.9
+# Just enough air after a line to let it land. Anything larger and the narration
+# stops and restarts between scenes, which is what "it sounds like breaks" means.
+SCENE_PADDING_SECONDS = 0.35
 MIN_SCENE_SECONDS = 2.5
 # Bumped when the plan's shape or timing rules change, so a cached plan from an
 # older build is rebuilt instead of silently reused.
-PLAN_VERSION = 2
+PLAN_VERSION = 4
 
 
 class RenderError(RuntimeError):
@@ -80,16 +82,12 @@ def build_render_plan(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str,
                 f"Scene {scene.scene_id} has no narration segment; refusing to render."
             )
         audio_duration = float(segment.get("duration_sec") or 0)
-        planned = float(scene.duration_sec)
-        # Narration drives the cut: a scene lasts as long as its line plus a beat
-        # of breathing room. The storyboard estimate can only stretch a scene a
-        # little, because a generous estimate from a model that misreads the
-        # target length would otherwise leave most of the scene in silence — and
-        # video QA rightly fails an episode whose narration covers a third of it.
-        stretch = min(planned, audio_duration * 1.8)
-        duration = round(
-            max(MIN_SCENE_SECONDS, audio_duration + SCENE_PADDING_SECONDS, stretch), 2
-        )
+        # Narration drives the cut, full stop: a scene lasts exactly as long as its
+        # line plus a beat of air. The storyboard's own estimate is ignored here
+        # because a model that misreads the target length would otherwise leave most
+        # of the scene in silence — video QA rightly flags an episode whose
+        # narration covers half its runtime.
+        duration = round(max(MIN_SCENE_SECONDS, audio_duration + SCENE_PADDING_SECONDS), 2)
         scenes.append(
             {
                 "scene_id": scene.scene_id,

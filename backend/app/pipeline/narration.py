@@ -127,7 +127,13 @@ def run_narration(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str, Any
             )
             ctx.log(f"Narration cache hit for {scene.scene_id}", data={"scene_id": scene.scene_id})
 
-    batches = _batches(pending, settings.narration_batch_chars)
+    # Batching exists to conserve a metered TTS quota: one take is cut back into
+    # per-scene clips, and a cut that lands in the wrong pause clips a word. A local
+    # voice has no quota to conserve, so each scene gets its own clean take.
+    if ctx.providers.tts.metered:
+        batches = _batches(pending, settings.narration_batch_chars)
+    else:
+        batches = [[scene] for scene in pending]
     for index, batch in enumerate(batches):
         ctx.heartbeat()
         ctx.set_progress(
@@ -208,6 +214,12 @@ def _generate_batch(
             for scene, (start, duration) in zip(batch, windows):
                 clip_path = str(Path(tmp) / f"{scene.scene_id}.mp3")
                 media.trim_audio(take_path, clip_path, start=start, duration=duration)
+                if not ctx.providers.tts.metered:
+                    # A local take per scene: drop its own lead-in and tail so the
+                    # only pause between scenes is the one the timeline adds.
+                    tight_path = str(Path(tmp) / f"{scene.scene_id}.tight.mp3")
+                    media.trim_silence_edges(clip_path, tight_path)
+                    clip_path = tight_path
                 clip_qa = media.audio_quality_checks(clip_path, expected_seconds=duration)
                 duration_actual = float((clip_qa.get("stats") or {}).get("duration") or duration)
                 key, size = assets.save_file(

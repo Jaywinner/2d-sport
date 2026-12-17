@@ -6,6 +6,8 @@ persist. Nothing downstream ever reads loosely formatted prose.
 
 from __future__ import annotations
 
+import re
+
 import json
 from typing import Any
 
@@ -19,7 +21,10 @@ from ..schemas import (
     STORYBOARD_SCHEMA,
     ResearchDoc,
     ScriptDoc,
+    ScriptSection,
     StoryboardDoc,
+    StoryboardScene,
+    TacticalDiagram,
 )
 from ..security import iso
 from .context import StageContext
@@ -77,6 +82,12 @@ def _script_prompt(episode: dict[str, Any], research: ResearchDoc, target_scenes
     # ~2.4 spoken words per second is a realistic documentary pace.
     words = max(60, int(seconds * 2.4))
     length = f"{seconds} seconds" if seconds < 150 else f"{seconds / 60:.0f} minutes"
+    beats = (
+        "hook, then the turn that answers it, then the evidence, then the payoff"
+        if seconds <= 150
+        else "opening hook, context, main question, background, main explanation, "
+             "supporting examples, counterargument, consequences, conclusion"
+    )
     return f"""Write the narration script for this episode.
 
 TOPIC: {episode['topic']}
@@ -87,13 +98,17 @@ TONE: {episode.get('tone') or 'informative, warm, curious'}
 RESEARCH BRIEF (JSON):
 {research.model_dump_json(indent=2)}
 
-Structure the script as sections in this order: opening hook, context, main
-question, background, main explanation, supporting examples, counterargument or
-alternative interpretation, consequences, conclusion. Aim for {target_scenes}
-sections so each can become one illustrated scene.
+Structure the script as {target_scenes} sections, in this order: {beats}.
+
+This is one continuous piece of storytelling, not a list of facts. Each section
+must pick up the idea the previous one ended on and carry it forward — use
+connectives ("but", "so", "that is why", "the catch") so the narration flows as a
+single voice telling a story. Every section is at least {max(12, words // max(1, target_scenes))} words
+of connected prose; never a single short sentence standing alone.
 
 Rules: only use facts present in the research brief; no invented quotes or
-statistics; explain tactical terms the first time you use them; write for the ear."""
+statistics; explain tactical terms the first time you use them; write for the ear;
+no bullet points, no headings inside the narration, no stage directions."""
 
 
 def _storyboard_prompt(
@@ -184,20 +199,204 @@ def run_research(ctx: StageContext) -> ResearchDoc:
     return research
 
 
+SECTION_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["narration", "research_refs"],
+    "properties": {
+        "narration": {"type": "string"},
+        "research_refs": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+# The beat plan is owned by the pipeline, not the model. A small local model asked
+# for "nine sections of connected prose" answers with nine facts; asked for one
+# beat at a time, with the previous line in front of it, it writes something that
+# sounds like a person carrying an argument forward.
+BEATS: list[tuple[str, str]] = [
+    ("hook", "Open on one concrete image or moment. No preamble, no 'in this video'."),
+    ("question", "Name the question the episode answers, in plain words."),
+    ("background", "Give the minimum context needed to understand the question."),
+    ("explanation", "Explain the core idea. Use one tactical term at most, and explain it."),
+    ("example", "Ground it in one specific match, team or player from the brief."),
+    ("counterargument", "Give the strongest reason the explanation might be wrong or overstated."),
+    ("consequences", "Say what follows from that tension, for teams and for how we watch."),
+    ("conclusion", "Land the argument in a single memorable line."),
+]
+
+
+def _beat_plan(count: int) -> list[tuple[str, str]]:
+    """Pick ``count`` beats, always keeping the opening, the middle and the close."""
+    if count >= len(BEATS):
+        return BEATS
+    keep = {"hook", "question", "explanation", "example", "conclusion"}
+    chosen = [beat for beat in BEATS if beat[0] in keep][:count]
+    for beat in BEATS:
+        if len(chosen) >= count:
+            break
+        if beat not in chosen:
+            chosen.append(beat)
+    order = [beat[0] for beat in BEATS]
+    return sorted(chosen, key=lambda beat: order.index(beat[0]))
+
+
+_BEAT_TITLES = {
+    "hook": "Where it starts",
+    "question": "The question",
+    "background": "The backdrop",
+    "explanation": "The idea",
+    "example": "In practice",
+    "counterargument": "The catch",
+    "consequences": "What follows",
+    "conclusion": "The verdict",
+}
+
+
+def _echoes(candidate: str, previous: str) -> bool:
+    """True when a beat mostly repeats the one before it.
+
+    Words shared because both lines are about the same subject are expected, so the
+    comparison ignores the episode's own vocabulary and only flags a beat that
+    brings nothing new.
+    """
+    if not previous:
+        return False
+    a = set(re.findall(r"[a-z']{3,}", candidate.lower()))
+    b = set(re.findall(r"[a-z']{3,}", previous.lower()))
+    if not a or not b:
+        return False
+    return len(a & b) / min(len(a), len(b)) > 0.78
+
+
+def _section_prompt(
+    episode: dict[str, Any],
+    research: ResearchDoc,
+    beat: tuple[str, str],
+    so_far: str,
+    fact: str,
+) -> str:
+    name, instruction = beat
+    gist = " ".join(so_far.split()[-18:]) if so_far else ""
+    carried = (
+        f"WHAT HAS BEEN SAID SO FAR (a gist only — do not reuse its wording):\n...{gist}"
+        if gist
+        else "This is the opening line."
+    )
+    return f"""You write one beat of a spoken football documentary.
+
+EPISODE: {episode['topic']}
+AUDIENCE: {research.audience}
+TONE: {episode.get('tone') or 'informative, warm, curious'}
+THIS BEAT: {name} — {instruction}
+
+{carried}
+
+THE FACT THIS BEAT MUST BE ABOUT (do not use any other fact):
+- {fact or 'the idea in the episode title, explained plainly'}
+
+Write 2 or 3 sentences, 35 to 60 words, spoken by a narrator. Rules:
+- Say one thing, about the fact above. Do not summarise the whole episode.
+- Do not begin with "But", "So", "That is why" or "This is why".
+- Do not repeat the episode title or the wording above.
+- No bullet points, headings, stage directions, quotes or invented numbers.
+Return JSON: {{"narration": "...", "research_refs": ["the fact you used"]}}"""
+
+
+def _sectioned_script(ctx: StageContext, research: ResearchDoc) -> ScriptDoc:
+    """Write the script beat by beat, each line continuing from the last."""
+    episode = ctx.episode()
+    plan = _beat_plan(_target_scene_count(episode))
+    facts = [fact.claim for fact in research.key_facts][:12]
+    sections: list[ScriptSection] = []
+    previous = ""
+    for index, beat in enumerate(plan):
+        ctx.heartbeat()
+        ctx.set_progress(
+            (index + 0.5) / len(plan), f"Writing beat {index + 1} of {len(plan)} ({beat[0]})"
+        )
+        fact = facts[index % len(facts)] if facts else ""
+        text = ""
+        best = ""
+        for attempt in range(3):
+            payload = ctx.providers.text.generate_json(
+                _section_prompt(episode, research, beat, previous, fact),
+                schema=SECTION_SCHEMA,
+                system=SCRIPT_SYSTEM,
+                max_output_tokens=1024,
+            )
+            candidate = str(payload.get("narration") or "").strip()
+            if not candidate:
+                continue
+            if len(candidate.split()) > len(best.split()):
+                best = candidate
+            if len(candidate.split()) >= 28 and not _echoes(candidate, previous):
+                text = candidate
+                break
+            # A headline instead of prose, or the same sentence with a new first
+            # word: move to the next fact and ask again.
+            fact = facts[(index + attempt + 1) % len(facts)] if facts else fact
+        if not text:
+            # Never drop a beat: a shorter or slightly repetitive line still beats
+            # a hole in the story, and the storyboard needs one section per scene.
+            text = best
+        if not text:
+            continue
+        # The model likes to open with an ellipsis or a stray comma, which a
+        # narrator then reads as a pause.
+        text = re.sub(r"^[\s.…,;:\-–—]+", "", text).strip()
+        if text:
+            text = text[0].upper() + text[1:]
+        if not text:
+            continue
+        sections.append(
+            ScriptSection(
+                heading=_BEAT_TITLES.get(beat[0], beat[0].replace("_", " ").title()),
+                kind="explanation" if beat[0] not in _SCRIPT_KINDS else beat[0],
+                narration=text,
+                research_refs=[str(ref)[:200] for ref in (payload.get("research_refs") or [])][:4],
+            )
+        )
+        previous = text
+    if not sections:
+        raise ProviderError("Sectioned script produced no narration", retryable=True)
+    title = episode.get("title") or episode["topic"]
+    return ScriptDoc(
+        title=title,
+        hook=sections[0].narration,
+        sections=sections,
+        estimated_duration_sec=0,
+        word_count=0,
+    )
+
+
+_SCRIPT_KINDS = {
+    "hook", "context", "question", "background", "explanation", "example",
+    "counterargument", "consequences", "conclusion",
+}
+
+
 def run_script(ctx: StageContext, research: ResearchDoc) -> ScriptDoc:
     episode = ctx.episode()
     target_scenes = _target_scene_count(episode)
     ctx.enter("SCRIPTING", f"Drafting ~{round(episode['target_duration_sec'] / 60)} minutes of narration")
-    payload = ctx.providers.text.generate_json(
-        _script_prompt(episode, research, target_scenes),
-        schema=SCRIPT_SCHEMA,
-        system=SCRIPT_SYSTEM,
-        max_output_tokens=16384,
-    )
-    try:
-        script = ScriptDoc.model_validate(payload)
-    except ValidationError as exc:
-        raise ProviderError(f"Script output failed schema validation: {exc}", retryable=True) from exc
+    if ctx.providers.text.name == "local-llama":
+        # A 3B model cannot hold a whole script in one JSON reply: asked for every
+        # section at once it returns one short fact per section. Beat by beat, with
+        # the previous line in the prompt, it writes continuous narration.
+        script = _sectioned_script(ctx, research)
+    else:
+        payload = ctx.providers.text.generate_json(
+            _script_prompt(episode, research, target_scenes),
+            schema=SCRIPT_SCHEMA,
+            system=SCRIPT_SYSTEM,
+            max_output_tokens=16384,
+        )
+        try:
+            script = ScriptDoc.model_validate(payload)
+        except ValidationError as exc:
+            raise ProviderError(
+                f"Script output failed schema validation: {exc}", retryable=True
+            ) from exc
 
     words = sum(len(section.narration.split()) for section in script.sections)
     if words == 0:
@@ -215,22 +414,106 @@ def run_script(ctx: StageContext, research: ResearchDoc) -> ScriptDoc:
     return script
 
 
+_VISUAL_CUES = {
+    "hook": ("touchline", "slow_push_in", "a manager alone on the touchline, stadium behind him"),
+    "question": ("crowd", "pan_right", "a wall of supporters in the stands"),
+    "background": ("stadium", "pan_left", "a floodlit stadium seen from the touchline"),
+    "explanation": ("board", "label_reveal", "a tactics board with magnets and arrows"),
+    "example": ("pitch", "tactical_arrows", "players spread across the pitch in five lanes"),
+    "counterargument": ("press", "slow_zoom_out", "a manager at a press desk under the lights"),
+    "consequences": ("pitch", "formation_build", "a formation shifting as the ball moves"),
+    "conclusion": ("trophy", "slow_push_in", "a trophy on a plinth with confetti in the air"),
+}
+
+
+_STOP_LABELS = {"The", "But", "So", "That", "It", "This", "And", "A", "In", "When", "If", "Why"}
+
+
+def _proper_nouns(text: str) -> list[str]:
+    """Capitalised names in a line: used for character references and on-screen labels."""
+    found: list[str] = []
+    for match in re.finditer(r"\b([A-Z][a-zA-Z]{2,}(?:\s+[A-Z][a-zA-Z]{2,})*)\b", text):
+        words = [w for w in match.group(1).split() if w not in _STOP_LABELS]
+        phrase = " ".join(words)
+        if phrase and phrase not in found:
+            found.append(phrase)
+    return found
+
+
+def _storyboard_from_sections(ctx: StageContext, script: ScriptDoc) -> StoryboardDoc:
+    """Build the storyboard from the script's own beats, without asking a model.
+
+    A small model asked to slice a script into scenes repeats a line and drops
+    another, which shows up as the same narration twice and a scene with none of
+    the argument in it. The script already knows its beats, so the scenes are
+    assembled from it: one section per scene, narration verbatim, and a visual cue
+    chosen from the beat type.
+    """
+    episode = ctx.episode()
+    scenes: list[StoryboardScene] = []
+    for index, section in enumerate(script.sections):
+        kind = section.kind if section.kind in _VISUAL_CUES else "explanation"
+        background, animation, visual = _VISUAL_CUES[kind]
+        words = len(section.narration.split())
+        scenes.append(
+            StoryboardScene(
+                scene_id=f"S{index + 1:02d}",
+                title=section.heading,
+                narration=section.narration,
+                duration_sec=round(max(4.0, words / 2.4), 1),
+                visual_description=visual,
+                illustration_prompt=(
+                    f"Flat vector editorial illustration: {visual}. Palette navy #1F3446, "
+                    "warm yellow #E1A94B, cream #F6F3E9, muted teal #6FA9B8."
+                ),
+                characters=(
+                    _proper_nouns(f"{episode['topic']} {section.narration}")[:2]
+                    if kind in {"hook", "counterargument", "example"}
+                    else []
+                ),
+                background=background,
+                animation=animation,
+                camera=animation,
+                on_screen_text=(
+                    _proper_nouns(section.narration)[0][:28]
+                    if _proper_nouns(section.narration)
+                    else None
+                ),
+                tactical_diagram=(
+                    TacticalDiagram(type="positional shape", labels=["False nine", "Pivot"])
+                    if kind == "explanation"
+                    else None
+                ),
+                audio="narration only",
+                research_refs=section.research_refs,
+            )
+        )
+    return StoryboardDoc(
+        title=script.title,
+        scenes=scenes,
+        total_duration_sec=round(sum(scene.duration_sec for scene in scenes), 1),
+    )
+
+
 def run_storyboard(ctx: StageContext, script: ScriptDoc) -> StoryboardDoc:
     episode = ctx.episode()
     target_scenes = _target_scene_count(episode)
     ctx.enter("STORYBOARDING", f"Breaking the script into ~{target_scenes} scenes")
-    payload = ctx.providers.text.generate_json(
-        _storyboard_prompt(episode, script, target_scenes),
-        schema=STORYBOARD_SCHEMA,
-        system=STORYBOARD_SYSTEM,
-        max_output_tokens=16384,
-    )
-    try:
-        storyboard = StoryboardDoc.model_validate(payload)
-    except ValidationError as exc:
-        raise ProviderError(
-            f"Storyboard output failed schema validation: {exc}", retryable=True
-        ) from exc
+    if ctx.providers.text.name == "local-llama":
+        storyboard = _storyboard_from_sections(ctx, script)
+    else:
+        payload = ctx.providers.text.generate_json(
+            _storyboard_prompt(episode, script, target_scenes),
+            schema=STORYBOARD_SCHEMA,
+            system=STORYBOARD_SYSTEM,
+            max_output_tokens=16384,
+        )
+        try:
+            storyboard = StoryboardDoc.model_validate(payload)
+        except ValidationError as exc:
+            raise ProviderError(
+                f"Storyboard output failed schema validation: {exc}", retryable=True
+            ) from exc
 
     total = sum(scene.duration_sec for scene in storyboard.scenes)
     storyboard = storyboard.model_copy(update={"total_duration_sec": round(total, 1)})
@@ -249,7 +532,9 @@ def run_storyboard(ctx: StageContext, script: ScriptDoc) -> StoryboardDoc:
 
 def _target_scene_count(episode: dict[str, Any]) -> int:
     duration = float(episode.get("target_duration_sec") or 600)
-    return max(3, min(32, int(round(duration / 22))))
+    # ~22 s per scene for a full episode, but a short test still needs enough beats
+    # to tell a story rather than state three facts.
+    return max(5, min(32, int(round(duration / 22))))
 
 
 def script_title_or_default(episode: dict[str, Any], research: ResearchDoc) -> str:

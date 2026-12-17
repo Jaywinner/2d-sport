@@ -113,3 +113,25 @@ Rules:
 * No likeness used to imply endorsement.
 * No text baked into generated illustrations; text is added by the renderer so it
   stays sharp, editable and legible.
+
+## The vector illustrator
+
+`backend/app/vector_studio.py` is the default illustration source for a keyless run
+and the reference for what "on brand" means. It draws each scene at 2× and downsamples,
+so edges stay clean at 1920 × 1080:
+
+| Scene | What is drawn |
+|---|---|
+| `touchline` | A manager in a long coat on the touchline, stand and floodlights behind |
+| `crowd` | Banded rows of small figures with scarves, kept low-contrast so text reads |
+| `stadium` | Bowl, roof line, floodlight towers, pitch seen from the touchline |
+| `board` | Whiteboard on navy, pitch markings, magnets, arrows, label chips, marker hand |
+| `pitch` | Five vertical lanes, positional dots, curved run arrows |
+| `press` | Desk, microphones, manager from behind, sponsor wall |
+| `trophy` | Plinth, trophy, confetti, four figures in club colours |
+
+Rules the illustrator follows: the palette never leaves the six brand colours, shadows
+are one flat tone, figures are built from the same body kit (head, neck shadow, torso,
+shorts, socks, boots) at consistent proportions, and no text is baked into the artwork —
+labels are drawn as chips by the illustrator only where a diagram needs them, and the
+rest of the typography belongs to Remotion.
