@@ -750,9 +750,8 @@ def _scene_labels(scene: dict[str, Any], defaults: tuple[str, str]) -> list[str]
                "board", "touchline", "stadium", "crowd", "press", "trophy", "shot"}
     raw = [p.strip() for p in (scene.get("on_screen_text") or "").split(",") if p.strip()]
     labels = [t for t in raw if t.lower() not in generic]
-    title = (scene.get("title") or "").strip()
-    if not labels and title:
-        labels = [title.upper()[:22]]
+    # The scene title is not a chip. Remotion already shows it as a lower third, and
+    # stamping it into the artwork printed every title twice, one of them truncated.
     for fallback in defaults:
         if len(labels) >= 2:
             break

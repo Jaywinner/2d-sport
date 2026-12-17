@@ -514,3 +514,76 @@ and the art stays honest about being an illustration.
   provider.
 * The local text model produces clumsy titles; the Gemini path is used for
   anything published.
+
+## Phase 3f: Why every run kept blocking, and the first fully green episode
+
+Three separate faults were making illustration QA block scenes. Each was found by
+reading the inspector's own words and the rejected PNGs rather than by re-running
+the workflow and hoping.
+
+### Root cause 1 — the inspector was scoring a partial rubric
+
+`ImageScore` had pydantic defaults of `0` on every criterion, so a model that
+answered only `scene_accuracy: 95` was scored `95 × 0.25 = 23.75`. That is where
+the recurring 23.75 came from. Every criterion is now required in the JSON schema,
+and `_normalise_inspection` raises instead of scoring an incomplete answer.
+
+### Root cause 2 — the writer asked for shots that do not exist
+
+The offline storyboarder built its visuals from a hardcoded list naming a dugout,
+a tunnel, a city skyline and a studio desk. The illustrator has seven shots. It
+drew the nearest one, and inspection rejected the scene as a wrong shot — correctly,
+because the storyboard had asked for artwork that could not be drawn.
+
+`app/art.py` now owns `SHOTS`, the single list of shots with a one-sentence brief
+each. The storyboard prompt is generated from it, the offline writer picks from it,
+and the illustrator draws it. `tests/test_art.py` fails if the illustrator's scene
+table and `SHOTS` drift apart.
+
+### Root cause 3 — video QA inspected a sheet, not the episode
+
+A seven-scene episode was cut into a six-frame contact sheet plus a one-frame sheet.
+The inspector was given all seven scene notes for the first sheet, could not find
+the close, and failed a good render for a missing trophy. One sheet now holds up to
+nine frames in a 3x3 grid, the prompt names only the scenes on the sheet in front of
+it, and sampling a long episode always keeps the close.
+
+### Also fixed
+
+* Chip labels break on a word boundary: "WHERE THE IDEA CAME FR" was read by
+  inspection as a spelling error.
+* A retryable provider error defers the job for 2, 4, 6 minutes instead of
+  requeueing at once into the same 503 spike.
+* Figure drawing: sloped shoulders, the neck drawn before the coat, no arms on a
+  coat figure (the folded-arm band read as a belt with a circle on it), the trophy
+  shot lost its two flanking figures.
+* Crowd shot: cloth flags with a wavy trailing edge, and advertising hoardings
+  instead of a row of colour chips that read as a palette legend.
+* The illustrator no longer stamps the scene title into the artwork; Remotion
+  already shows it as a lower third.
+
+### Result
+
+Run `50093901016`, 67 s episode, seven scenes:
+
+| Scene | Shot | Score |
+|---|---|---:|
+| S01 | touchline | 90.5 |
+| S02 | pitch | 92.5 |
+| S03 | crowd | 94.5 |
+| S04 | board | 100.0 |
+| S05 | pitch | 100.0 |
+| S06 | press | 96.5 |
+| S07 | trophy | 100.0 |
+
+All seven approved on the first attempt, video QA `PASS (100.0)`, 24.6 MB,
+1920×1080 at 30 FPS, `AWAITING_APPROVAL`, expiry `2026-12-24T16:01:10Z` — seven
+days from the moment the render passed QA, not from submission.
+
+### Remaining
+
+* The Gemini text path still 503s when the free tier is under load. The pipeline now
+  waits it out instead of failing, but a run started during a long spike will take
+  as long as the spike lasts.
+* The narrator is still Piper in offline mode; the Gemini TTS path needs a run while
+  the quota is available.
