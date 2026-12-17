@@ -43,6 +43,10 @@ on:
         description: Override GEMINI_VISION_MODEL
         required: false
         default: ""
+      tts_model:
+        description: Override GEMINI_TTS_MODEL (free quotas are per model)
+        required: false
+        default: ""
       provider_mode:
         description: "gemini or offline; empty uses the PROVIDER_MODE secret"
         required: false
@@ -117,6 +121,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           GEMINI_TEXT_MODEL: ${{ inputs.text_model }}
           GEMINI_VISION_MODEL: ${{ inputs.vision_model }}
+          GEMINI_TTS_MODEL: ${{ inputs.tts_model }}
           TEXT_PROVIDER: ${{ inputs.text_provider }}
           VISION_PROVIDER: ${{ inputs.vision_provider }}
           IMAGE_PROVIDER: ${{ inputs.image_provider }}
