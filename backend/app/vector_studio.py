@@ -285,17 +285,18 @@ def _person(height: float, *, kit: dict, pose: str = "stand", coat: bool = False
         fill=_rgba(shorts), outline=_rgba(line), width=ow,
     )
 
-    d.polygon(
-        [(X(-0.118), Y(0.205)), (X(-0.086), Y(0.168)), (X(0.086), Y(0.168)),
-         (X(0.118), Y(0.205)), (X(0.100), Y(0.300)), (X(0.082), Y(0.400)),
-         (X(-0.082), Y(0.400)), (X(-0.100), Y(0.300))],
-        fill=_rgba(shirt), outline=_rgba(line), width=ow,
-    )
-    d.polygon(
-        [(X(0.048), Y(0.168)), (X(0.118), Y(0.168)),
-         (X(0.100), Y(0.300)), (X(0.082), Y(0.400)), (X(0.028), Y(0.400))],
-        fill=_rgba(_darker(shirt, 0.16)),
-    )
+    if not coat:
+        d.polygon(
+            [(X(-0.118), Y(0.205)), (X(-0.086), Y(0.168)), (X(0.086), Y(0.168)),
+             (X(0.118), Y(0.205)), (X(0.100), Y(0.300)), (X(0.082), Y(0.400)),
+             (X(-0.082), Y(0.400)), (X(-0.100), Y(0.300))],
+            fill=_rgba(shirt), outline=_rgba(line), width=ow,
+        )
+        d.polygon(
+            [(X(0.048), Y(0.168)), (X(0.118), Y(0.168)),
+             (X(0.100), Y(0.300)), (X(0.082), Y(0.400)), (X(0.028), Y(0.400))],
+            fill=_rgba(_darker(shirt, 0.16)),
+        )
 
     arm = {"stand": 0.10, "walk": 0.075, "crossed": 0.02, "point": 0.16}.get(pose, 0.10)
     for side in ((-1, 1) if not coat else ()):
@@ -323,32 +324,38 @@ def _person(height: float, *, kit: dict, pose: str = "stand", coat: bool = False
             fill=_rgba(skin), outline=_rgba(line), width=ow,
         )
 
+    # neck: short, and drawn before the coat so the collar sits over its base
+    _taper(d, (X(0.0), Y(0.118)), (X(0.0), Y(0.176)), h * 0.026 * ss, h * 0.030 * ss,
+           _darker(skin, 0.12))
+
     if coat:
+        # Shoulders slope; they do not step. A straight shoulder line ending in a
+        # sharp corner reads as a spike at 1080p, which is what inspection called
+        # "jagged overlapping lines around the shoulders".
         d.polygon(
-            [(X(-0.132), Y(0.212)), (X(-0.094), Y(0.158)), (X(0.094), Y(0.158)),
-             (X(0.132), Y(0.212)), (X(0.146), Y(0.340)), (X(0.158), Y(0.660)),
-             (X(0.050), Y(0.690)), (X(0.0), Y(0.630)), (X(-0.050), Y(0.690)),
-             (X(-0.158), Y(0.660)), (X(-0.146), Y(0.340))],
+            [(X(-0.070), Y(0.168)), (X(-0.104), Y(0.182)), (X(-0.128), Y(0.210)),
+             (X(-0.144), Y(0.330)), (X(-0.156), Y(0.640)),
+             (X(-0.050), Y(0.672)), (X(0.0), Y(0.616)), (X(0.050), Y(0.672)),
+             (X(0.156), Y(0.640)), (X(0.144), Y(0.330)),
+             (X(0.128), Y(0.210)), (X(0.104), Y(0.182)), (X(0.070), Y(0.168))],
             fill=_rgba(shirt), outline=_rgba(line), width=ow,
         )
-        d.line([(X(0.0), Y(0.190)), (X(0.0), Y(0.650))], fill=_rgba(_darker(shirt, 0.30)),
+        d.line([(X(0.0), Y(0.214)), (X(0.0), Y(0.630))], fill=_rgba(_darker(shirt, 0.30)),
                width=max(2, int(h * 0.004 * ss)))
+        # collar: a V inside the shoulder line, never proud of it
         d.polygon(
-            [(X(-0.076), Y(0.150)), (X(0.0), Y(0.196)), (X(0.076), Y(0.150))],
+            [(X(-0.062), Y(0.170)), (X(0.0), Y(0.216)), (X(0.062), Y(0.170))],
             fill=_rgba(_darker(shirt, 0.22)),
         )
         for side in (-1, 1):
-            d.line([(X(side * 0.118), Y(0.250)), (X(side * 0.132), Y(0.520))],
-                   fill=_rgba(_darker(shirt, 0.22)), width=max(3, int(h * 0.012 * ss)))
-            d.ellipse([X(side * 0.132) - h * 0.030 * ss, Y(0.505) - h * 0.016 * ss,
-                       X(side * 0.132) + h * 0.030 * ss, Y(0.535) + h * 0.016 * ss],
-                      fill=_rgba(_darker(shirt, 0.30)))
-        d.line([(X(-0.130), Y(0.175)), (X(-0.146), Y(0.340))],
+            d.line([(X(side * 0.116), Y(0.250)), (X(side * 0.128), Y(0.560))],
+                   fill=_rgba(_darker(shirt, 0.20)), width=max(3, int(h * 0.010 * ss)))
+        # hands are in the pockets: the coat silhouette alone reads as a person.
+        # A band across the chest read as a belt, and pocket slits at the coat's edge
+        # read as handles sticking out of it.
+        d.line([(X(-0.126), Y(0.196)), (X(-0.144), Y(0.330))],
                fill=_rgba(_lighter(shirt, 0.10)), width=max(2, int(h * 0.003 * ss)))
 
-    # neck
-    _taper(d, (X(0.0), Y(0.122)), (X(0.0), Y(0.168)), h * 0.020 * ss, h * 0.023 * ss,
-           _darker(skin, 0.12))
 
     # back of the head: the skull is hair, the nape is skin
     rx, ry = h * 0.057 * ss, h * 0.064 * ss
@@ -722,7 +729,8 @@ def _scene_labels(scene: dict[str, Any], defaults: tuple[str, str]) -> list[str]
     worse than no label at all, so placeholders fall back to the scene title and
     then to the diagram's own vocabulary.
     """
-    generic = {"teams", "team", "scene", "football", "tactics", "diagram", "pitch"}
+    generic = {"teams", "team", "scene", "football", "tactics", "diagram", "pitch",
+               "board", "touchline", "stadium", "crowd", "press", "trophy", "shot"}
     raw = [p.strip() for p in (scene.get("on_screen_text") or "").split(",") if p.strip()]
     labels = [t for t in raw if t.lower() not in generic]
     title = (scene.get("title") or "").strip()
@@ -1033,14 +1041,9 @@ def _scene_trophy(scene: dict[str, Any], rng: random.Random) -> Image.Image:
                         radius=H * 0.009, fill=_rgba(gold_dark))
     img.alpha_composite(layer)
 
-    for fx, hh in ((0.12, 0.58), (0.88, 0.54)):
-        sprite = _person(H * hh, kit={"skin": rng.choice(SKIN_TONES[1:4]),
-                                      "hair": rng.choice(HAIR_TONES[:3]),
-                                      "shirt": _darker(NAVY, 0.24), "shorts": NAVY,
-                                      "socks": NAVY},
-                         scarf=rng.choice([AMBER, TEAL, CREAM]))
-        img.alpha_composite(_blur(sprite, 3.0),
-                            (int(W * fx - sprite.width / 2), int(H * 1.06 - sprite.height)))
+    # No onlooker. Two figures flanking the cup split the focal point, and one figure
+    # at this scale reads as a body with two sticks for arms. The cup alone is the shot.
+
     return img
 
 
