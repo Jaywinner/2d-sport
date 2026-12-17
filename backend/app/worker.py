@@ -15,6 +15,7 @@ import logging
 import signal
 import time
 import traceback
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import jobs, retention
@@ -89,9 +90,29 @@ def process_job(job: dict[str, Any]) -> None:
             log.error("Job %s paused, provider unavailable: %s", job["id"], exc)
         except ProviderError as exc:
             attempts = int(job.get("attempts") or 1)
-            if exc.retryable and attempts < int(job.get("max_attempts") or settings.job_max_attempts):
-                jobs.requeue_job(conn, job["id"], str(exc))
-                log.warning("Job %s requeued after provider error: %s", job["id"], exc)
+            max_attempts = int(job.get("max_attempts") or settings.job_max_attempts)
+            if exc.retryable and attempts < max_attempts:
+                # A free-tier 503 arrives in bursts that last minutes. Requeueing at
+                # once walks straight back into the same spike, so the job waits
+                # longer each time; the reply cache means it resumes where it stopped.
+                wait = min(120 * attempts, 600)
+                resume_at = datetime.now(timezone.utc) + timedelta(seconds=wait)
+                jobs.defer_job(conn, job["id"], iso(resume_at), str(exc))
+                conn.execute(
+                    "UPDATE episodes SET status='QUEUED', error=?, stage_detail=?, updated_at=? "
+                    "WHERE id=?",
+                    (
+                        str(exc)[:2000],
+                        f"Waiting out a provider error until "
+                        f"{resume_at.strftime('%H:%M UTC')} ({attempts}/{max_attempts})",
+                        iso(),
+                        job["episode_id"],
+                    ),
+                )
+                log.warning(
+                    "Job %s deferred %ss after provider error (%s/%s): %s",
+                    job["id"], wait, attempts, max_attempts, exc,
+                )
             else:
                 jobs.finish_job(conn, job["id"], "FAILED", str(exc))
                 conn.execute(

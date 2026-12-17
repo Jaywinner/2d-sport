@@ -330,7 +330,7 @@ class Settings:
         default_factory=lambda: float(_env("WORKER_POLL_SECONDS", "2"))
     )
     job_lease_seconds: int = field(default_factory=lambda: _env_int("JOB_LEASE_SECONDS", 600))
-    job_max_attempts: int = field(default_factory=lambda: _env_int("JOB_MAX_ATTEMPTS", 2))
+    job_max_attempts: int = field(default_factory=lambda: _env_int("JOB_MAX_ATTEMPTS", 4))
 
     def ai_caps(self) -> dict[str, int]:
         return {
