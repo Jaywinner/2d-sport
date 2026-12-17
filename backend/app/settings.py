@@ -172,8 +172,14 @@ class Settings:
     cloudflare: CloudflareImageConfig = field(default_factory=CloudflareImageConfig)
     # Capabilities can be split across vendors: ``PROVIDER_MODE=gemini`` with
     # ``IMAGE_PROVIDER=cloudflare`` narrates with Gemini TTS and draws with
-    # Workers AI. An empty value means "follow PROVIDER_MODE".
+    # Workers AI. An empty value means "follow PROVIDER_MODE". The same override
+    # exists per capability, which is what makes a partly exhausted quota usable:
+    # Gemini's free tier meters text per day, so illustrations and narration can
+    # still be real while research falls back to the offline provider.
     image_provider: str = field(default_factory=lambda: _env("IMAGE_PROVIDER", "") or "")
+    text_provider: str = field(default_factory=lambda: _env("TEXT_PROVIDER", "") or "")
+    vision_provider: str = field(default_factory=lambda: _env("VISION_PROVIDER", "") or "")
+    tts_provider: str = field(default_factory=lambda: _env("TTS_PROVIDER", "") or "")
 
     # --- storage --------------------------------------------------------------
     storage_backend: str = field(default_factory=lambda: _env("STORAGE_BACKEND", "local") or "local")
@@ -256,19 +262,29 @@ class Settings:
             )
         if self.provider_mode not in {"gemini", "offline"}:
             warnings.append(f"Unknown PROVIDER_MODE {self.provider_mode!r}; expected gemini or offline.")
-        if self.image_provider and self.image_provider not in {"gemini", "cloudflare", "offline"}:
-            warnings.append(
-                f"Unknown IMAGE_PROVIDER {self.image_provider!r}; expected gemini, cloudflare or offline."
-            )
+        for name, value in (
+            ("IMAGE_PROVIDER", self.image_provider),
+            ("TEXT_PROVIDER", self.text_provider),
+            ("VISION_PROVIDER", self.vision_provider),
+            ("TTS_PROVIDER", self.tts_provider),
+        ):
+            allowed = {"gemini", "offline"} | ({"cloudflare"} if name == "IMAGE_PROVIDER" else set())
+            if value and value not in allowed:
+                warnings.append(
+                    f"Unknown {name} {value!r}; expected one of {', '.join(sorted(allowed))}."
+                )
         if self.image_provider == "cloudflare" and not self.cloudflare.configured:
             warnings.append(
                 "IMAGE_PROVIDER=cloudflare but CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN are "
                 "incomplete; illustration jobs will block rather than fall back to another vendor."
             )
-        if self.image_provider == "cloudflare" and self.provider_mode == "offline":
+        if self.provider_mode == "offline" and any(
+            value in {"gemini", "cloudflare"}
+            for value in (self.image_provider, self.text_provider, self.vision_provider, self.tts_provider)
+        ):
             warnings.append(
-                "IMAGE_PROVIDER=cloudflare with PROVIDER_MODE=offline: research, vision and "
-                "narration stay simulated while illustrations are real."
+                "PROVIDER_MODE=offline with a live capability override: the capabilities you "
+                "overrode are real, the rest stay simulated and are labelled as such."
             )
         if self.storage_backend == "r2" and not self.r2.configured:
             warnings.append(

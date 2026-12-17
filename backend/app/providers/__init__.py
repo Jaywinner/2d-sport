@@ -3,9 +3,13 @@
 ``PROVIDER_MODE=gemini`` -> real Google Gemini calls.
 ``PROVIDER_MODE=offline`` -> deterministic local providers (clearly labelled).
 
-Capabilities can be split across vendors with ``IMAGE_PROVIDER``. The intended
-production setup is ``PROVIDER_MODE=gemini`` (research, vision, narration) plus
-``IMAGE_PROVIDER=cloudflare`` (free-tier illustrations on Workers AI).
+Capabilities can be split across vendors, one environment variable each:
+``TEXT_PROVIDER``, ``VISION_PROVIDER``, ``IMAGE_PROVIDER``, ``TTS_PROVIDER``. The
+intended production setup is ``PROVIDER_MODE=gemini`` (research, vision, narration)
+plus ``IMAGE_PROVIDER=cloudflare`` (free-tier illustrations on Workers AI). The
+per-capability overrides also let a partly exhausted free tier stay useful: Gemini
+meters text requests per day, so illustrations and narration can be real while
+research runs on the offline provider, clearly labelled as simulated.
 
 There is deliberately no automatic fallback between providers: if quota is
 exhausted the job blocks and reports it, per the operating requirements.
@@ -23,20 +27,27 @@ _bundle: ProviderBundle | None = None
 _bundle_key: tuple[str, ...] | None = None
 
 
-def _selection() -> tuple[str, str]:
+def _selection() -> tuple[str, ...]:
     settings = get_settings()
-    return settings.provider_mode, settings.image_provider or settings.provider_mode
+    return (
+        settings.provider_mode,
+        settings.text_provider or settings.provider_mode,
+        settings.vision_provider or settings.provider_mode,
+        settings.image_provider or settings.provider_mode,
+        settings.tts_provider or settings.provider_mode,
+    )
 
 
-def _image_provider_for(kind: str, fallback):
+def _build(kind: str):
+    """Return (text, vision, image, tts) for one vendor."""
     settings = get_settings()
-    if kind == "cloudflare":
-        return build_cloudflare_image_provider(settings.cloudflare)
     if kind == "gemini":
-        return build_gemini_providers(settings.gemini)[2]
-    if kind == "offline":
-        return build_offline_providers()[2]
-    raise ValueError(f"Unknown IMAGE_PROVIDER {kind!r}: use gemini, cloudflare or offline")
+        return build_gemini_providers(settings.gemini)
+    if kind in {"offline", "cloudflare"}:
+        # Workers AI serves images only; the rest of the tuple is a stand-in that is
+        # never selected unless the image capability asks for it.
+        return build_offline_providers()
+    raise ValueError(f"Unknown provider {kind!r}: use gemini, cloudflare (images) or offline")
 
 
 def get_providers() -> ProviderBundle:
@@ -45,16 +56,21 @@ def get_providers() -> ProviderBundle:
     if _bundle is not None and _bundle_key == key:
         return _bundle
 
-    settings = get_settings()
-    mode, image_kind = key
+    mode, text_kind, vision_kind, image_kind, tts_kind = key
+    built: dict[str, tuple] = {}
 
-    if mode == "gemini":
-        text, vision, image, tts = build_gemini_providers(settings.gemini)
+    def vendor(kind: str) -> tuple:
+        if kind not in built:
+            built[kind] = _build(kind)
+        return built[kind]
+
+    text = vendor(text_kind)[0]
+    vision = vendor(vision_kind)[1]
+    tts = vendor(tts_kind)[3]
+    if image_kind == "cloudflare":
+        image = build_cloudflare_image_provider(get_settings().cloudflare)
     else:
-        text, vision, image, tts = build_offline_providers()
-
-    if image_kind != mode:
-        image = _image_provider_for(image_kind, image)
+        image = vendor(image_kind)[2]
 
     _bundle = ProviderBundle(mode=mode, text=text, vision=vision, image=image, tts=tts)
     _bundle_key = key

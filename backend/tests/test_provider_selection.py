@@ -255,3 +255,36 @@ def test_schema_filter_drops_long_enums():
     many_enum = {"type": "string", "enum": [f"v{i}" for i in range(12)]}
     assert sanitize_schema(long_enum) == {"type": "string"}
     assert sanitize_schema(many_enum) == {"type": "string"}
+
+
+def test_capabilities_can_be_split_independently(monkeypatch):
+    """A partly exhausted quota is usable: narration live, research simulated.
+
+    Gemini meters text requests per day, so a real voice and real illustrations
+    should not be held hostage by the text quota. Each capability picks its vendor
+    from its own variable.
+    """
+    from app.providers import get_providers, reset_provider_cache
+    from app.settings import reset_settings_cache
+
+    monkeypatch.setenv("PROVIDER_MODE", "offline")
+    monkeypatch.setenv("TTS_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("VISION_PROVIDER", "offline")
+    reset_settings_cache()
+    reset_provider_cache()
+
+    bundle = get_providers()
+    assert bundle.text.name == "offline-template"
+    assert bundle.vision.name == "offline-rule-inspector"
+    assert bundle.tts.name == "gemini"
+
+    reset_settings_cache()
+    reset_provider_cache()
+
+
+def test_unknown_capability_provider_is_reported():
+    from app.settings import Settings
+
+    warnings = Settings(provider_mode="gemini", text_provider="openai").validate()
+    assert any("TEXT_PROVIDER" in warning for warning in warnings)

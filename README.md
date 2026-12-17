@@ -134,6 +134,7 @@ values you are most likely to change:
 | `PROVIDER_MODE` | `offline` (default) or `gemini` |
 | `GEMINI_API_KEY` | Required when `PROVIDER_MODE=gemini` |
 | `IMAGE_PROVIDER` | `gemini`, `cloudflare`, `offline`, or empty to follow `PROVIDER_MODE` |
+| `TEXT_PROVIDER` / `VISION_PROVIDER` / `TTS_PROVIDER` | Same choices as `IMAGE_PROVIDER` (minus `cloudflare`), for splitting one capability at a time |
 | `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` | Workers AI credentials when `IMAGE_PROVIDER=cloudflare` |
 | `CLOUDFLARE_IMAGE_MODEL` | Workers AI model id (default `@cf/black-forest-labs/flux-1-schnell`) |
 | `STORAGE_BACKEND` | `local` or `r2` |
@@ -165,7 +166,22 @@ Workers AI includes 10,000 Neurons per day on the Workers Free plan with no card
 which covers a documentary's illustrations at the default model.
 
 `IMAGE_PROVIDER=offline` is also valid — useful for testing narration and vision
-without spending image quota. Any mixture that includes an offline provider is
+without spending image quota.
+
+Each capability has its own override, which is what makes a half-spent free tier
+usable. Gemini's free tier meters text requests per day (20 for the flash models at
+the time of writing) and answers `429` with a retry delay once that is gone, while
+TTS and Workers AI keep their own budgets:
+
+```bash
+PROVIDER_MODE=offline             # research/script/storyboard on the offline provider
+TTS_PROVIDER=gemini               # ...but a real narrated voice
+IMAGE_PROVIDER=cloudflare         # ...and real illustrations
+```
+
+Episodes built that way are labelled a dry run in the dashboard, and every asset
+records which provider produced it, so a simulated script is never presented as a
+researched one. Any mixture that includes an offline provider is
 reported as a dry run in the dashboard, and the episode page names the provider
 that produced each asset.
 
