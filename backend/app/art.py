@@ -92,6 +92,19 @@ def character_block(names: list[str]) -> str:
     return "\n".join(lines)
 
 
+STYLE_CLAUSE = (
+    "Flat vector editorial illustration, bold simple shapes, thin clean outlines, "
+    "restrained shadows, subtle paper texture. Palette: deep navy #1F3446, warm "
+    "yellow #E1A94B, cream #F6F3E9, muted teal #6FA9B8, charcoal #2B2B2B, white. "
+    "No text, no lettering, no numbers, no logos, no watermarks, no photographs."
+)
+
+
+def _clip(value: Any, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
 def build_illustration_prompt(
     scene: dict[str, Any],
     *,
@@ -99,45 +112,50 @@ def build_illustration_prompt(
     attempt: int = 1,
     reference_notes: str | None = None,
 ) -> str:
-    """Compose the full image prompt for one storyboard scene."""
-    parts = [
-        ART_DIRECTION,
-        "",
-        f"SCENE {scene.get('scene_id', '')} — {scene.get('title', '')}",
-        f"STORY BEAT (what the narration says here): {scene.get('narration', '')}",
-        f"VISUAL BRIEF: {scene.get('visual_description', '')}",
-        f"SCENE PROMPT: {scene.get('illustration_prompt', '')}",
-        f"SETTING: {scene.get('background', 'pitch')}",
-    ]
+    """Compose the image prompt for one scene, subject first.
+
+    Diffusion models weight the start of a prompt and ignore document structure, so
+    the earlier version — which opened with two paragraphs of art direction — drew a
+    generic football pitch for every scene, including a trophy room. The subject now
+    leads, style follows in one sentence, and the scene brief is clipped rather than
+    pasted whole.
+    """
+    subject = _clip(scene.get("illustration_prompt") or scene.get("visual_description"), 420)
+    setting = _clip(scene.get("background"), 60)
+    parts = [f"{subject}."]
+
+    beat = _clip(scene.get("visual_description"), 160)
+    if beat and beat.lower() not in subject.lower():
+        parts.append(f"Shows: {beat}.")
+
     characters = scene.get("characters") or []
     if characters:
-        parts.append("CHARACTERS (keep these designs consistent across scenes):")
-        parts.append(character_block(characters))
+        parts.append(
+            "Figures: " + ", ".join(_clip(name, 40) for name in characters) + "."
+        )
+    if setting:
+        parts.append(f"Setting: {setting}.")
+
     diagram = scene.get("tactical_diagram")
     if diagram:
-        labels = ", ".join(diagram.get("labels", [])) if isinstance(diagram, dict) else ""
+        labels = diagram.get("labels", []) if isinstance(diagram, dict) else []
+        kind = diagram.get("type") if isinstance(diagram, dict) else diagram
+        shown = ", ".join(_clip(label, 30) for label in labels[:4])
         parts.append(
-            "TACTICAL DIAGRAM: draw the tactical concept directly into the illustration "
-            f"(type: {diagram.get('type') if isinstance(diagram, dict) else diagram}; "
-            f"concepts to show: {labels}). Use warm-yellow arrows with a consistent weight."
+            f"Top-down tactical diagram of {kind}"
+            + (f" ({shown})" if shown else "")
+            + ", warm-yellow movement arrows, navy overlay grid."
         )
+
+    parts.append(STYLE_CLAUSE)
     parts.append(
-        "Deliver a single 16:9 illustration at 1920x1080, no text of any kind, ready to be "
-        "animated with slow camera moves."
-    )
-    parts.append(
-        "If the image model can only produce a square frame, keep every important element "
-        "(faces, the ball, tactical labels) inside the central horizontal band and leave the "
-        "top and bottom sixth free of critical detail: the frame is centre-cropped to 16:9."
+        "Composition: wide cinematic frame, key subjects in the central horizontal band."
     )
     if reference_notes:
-        parts.append(f"CHARACTER REFERENCE NOTES: {reference_notes}")
+        parts.append(f"Keep character designs consistent: {_clip(reference_notes, 160)}")
     if feedback and attempt > 1:
-        parts.append(
-            "PREVIOUS ATTEMPT WAS REJECTED. Fix these problems and do not repeat the same "
-            f"composition mistakes: {feedback}"
-        )
-    return "\n".join(parts)
+        parts.append(f"Previous attempt rejected: {_clip(feedback, 220)}")
+    return " ".join(parts)
 
 
 def inspection_prompt(scene: dict[str, Any], art_direction: str | None = None) -> str:
