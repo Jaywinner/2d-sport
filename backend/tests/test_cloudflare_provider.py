@@ -262,3 +262,38 @@ def test_client_is_reused_when_injected(recorder):
         provider.generate("pitch")
         provider.generate("pitch")
     assert recorder.body
+
+
+def test_rate_limit_is_retried_once_then_succeeds(recorder, monkeypatch):
+    """Workers AI throttles per minute as well as per day; a burst is not a dead end."""
+    from app.providers import cloudflare
+
+    waits: list[float] = []
+    monkeypatch.setattr(cloudflare.time, "sleep", lambda seconds: waits.append(seconds))
+    recorder.script = [
+        (429, {"errors": [{"message": "rate limited"}]}),
+        (200, {"result": {"image": base64.b64encode(JPEG).decode()}}),
+    ]
+
+    image = _provider(recorder).generate("A flat vector illustration of a football pitch")
+
+    assert image.data == JPEG
+    assert len(recorder.requests) == 2
+    assert waits and 1.0 <= waits[0] <= 120.0
+
+
+def test_second_rate_limit_is_a_quota_block(recorder, monkeypatch):
+    """Two refusals in a row means the daily allowance is gone; stop, do not hammer."""
+    from app.providers import cloudflare
+
+    monkeypatch.setattr(cloudflare.time, "sleep", lambda seconds: None)
+    recorder.script = [
+        (429, {"errors": [{"message": "rate limited"}]}),
+        (429, {"errors": [{"message": "rate limited"}]}),
+    ]
+
+    with pytest.raises(ProviderUnavailable) as failure:
+        _provider(recorder).generate("pitch")
+
+    assert failure.value.reason == "quota"
+    assert len(recorder.requests) == 2

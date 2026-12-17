@@ -22,12 +22,16 @@ scene brief and the style tail survive, the middle is trimmed.
 from __future__ import annotations
 
 import base64
+import logging
+import time
 from typing import Any
 
 import httpx
 
 from ..settings import CloudflareImageConfig
 from .base import GeneratedImage, ImageProvider, ProviderError, ProviderUnavailable
+
+logger = logging.getLogger(__name__)
 
 PROMPT_LIMIT = 2048
 
@@ -153,31 +157,51 @@ class CloudflareImageProvider(ImageProvider):
         owns_client = self._client is None
         multipart = bool(_is_multipart(chosen_model) or reference_images)
 
-        try:
-            response, sent = self._post(client, headers, chosen_model, text, aspect_ratio,
-                                        reference_images, multipart)
-        except httpx.HTTPError as exc:
-            raise ProviderError(f"Cloudflare Workers AI request failed: {exc}") from exc
-        finally:
-            if owns_client:
-                client.close()
+        attempts = 0
+        while True:
+            attempts += 1
+            try:
+                response, sent = self._post(
+                    client, headers, chosen_model, text, aspect_ratio, reference_images, multipart
+                )
+            except httpx.HTTPError as exc:
+                raise ProviderError(f"Cloudflare Workers AI request failed: {exc}") from exc
 
-        if response.status_code in (401, 403):
-            raise ProviderUnavailable(
-                "Cloudflare rejected the credentials. Check CLOUDFLARE_API_TOKEN has "
-                "Workers AI permission and CLOUDFLARE_ACCOUNT_ID is correct.",
-                reason="credentials",
-            )
-        if response.status_code == 429:
-            raise ProviderUnavailable(
-                "Cloudflare Workers AI rate limit or daily Neuron allowance reached.",
-                reason="quota",
-            )
-        if response.status_code >= 400:
-            detail = _error_detail(response)
-            raise ProviderError(
-                f"Cloudflare Workers AI returned {response.status_code}: {detail}", retryable=True
-            )
+            if response.status_code in (401, 403):
+                if owns_client:
+                    client.close()
+                raise ProviderUnavailable(
+                    "Cloudflare rejected the credentials. Check CLOUDFLARE_API_TOKEN has "
+                    "Workers AI permission and CLOUDFLARE_ACCOUNT_ID is correct.",
+                    reason="credentials",
+                )
+            if response.status_code == 429 and attempts < 2:
+                # Workers AI limits requests per minute as well as Neurons per day, and
+                # a scene loop fires as fast as the network allows. One paced retry
+                # rides out the per-minute window; a real daily cap still blocks.
+                delay = _retry_delay(response)
+                logger.info("Workers AI rate limited; retrying in %.0fs", delay)
+                time.sleep(delay)
+                continue
+            if response.status_code == 429:
+                if owns_client:
+                    client.close()
+                raise ProviderUnavailable(
+                    "Cloudflare Workers AI rate limit or daily Neuron allowance reached.",
+                    reason="quota",
+                )
+            if response.status_code >= 400:
+                if owns_client:
+                    client.close()
+                detail = _error_detail(response)
+                raise ProviderError(
+                    f"Cloudflare Workers AI returned {response.status_code}: {detail}",
+                    retryable=True,
+                )
+            break
+
+        if owns_client:
+            client.close()
 
         data, mime = _extract_image(response)
         return GeneratedImage(
@@ -256,6 +280,17 @@ def _size_for(aspect_ratio: str) -> tuple[int, int]:
     if aspect_ratio == "1:1":
         return 1024, 1024
     return 1024, 576
+
+
+def _retry_delay(response: httpx.Response, default: float = 25.0) -> float:
+    """Seconds to wait before one retry, honouring the server's own advice."""
+    header = response.headers.get("retry-after")
+    if header:
+        try:
+            return max(1.0, min(120.0, float(header)))
+        except ValueError:
+            pass
+    return default
 
 
 def _error_detail(response: httpx.Response) -> str:
