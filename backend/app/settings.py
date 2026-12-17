@@ -60,9 +60,15 @@ class GeminiConfig:
         or ""
     )
     api_version: str = field(default_factory=lambda: _env("GEMINI_API_VERSION", "v1beta") or "v1beta")
-    text_model: str = field(default_factory=lambda: _env("GEMINI_TEXT_MODEL", "gemini-3.5-flash") or "")
+    # The lite model is the default because the free tier meters requests per model
+    # per day: the full flash models allow 20, which one episode can exhaust while
+    # the lite tier leaves room for a whole production. Set GEMINI_TEXT_MODEL to a
+    # full flash or pro model when you are paying for quota.
+    text_model: str = field(
+        default_factory=lambda: _env("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite") or ""
+    )
     vision_model: str = field(
-        default_factory=lambda: _env("GEMINI_VISION_MODEL", "gemini-3.5-flash") or ""
+        default_factory=lambda: _env("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite") or ""
     )
     image_model: str = field(
         default_factory=lambda: _env("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image") or ""
