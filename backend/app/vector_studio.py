@@ -642,22 +642,28 @@ def _scene_crowd(scene: dict[str, Any], rng: random.Random) -> Image.Image:
         img.alpha_composite(_blur(rail, 1.6))
     img = _haze(img, 0.10, 0.50, TEAL, 0.14)
 
-    # two flags on poles, cropped by the top of the frame
-    for fx, fw, fh, col, angle in ((0.13, 0.17, 0.26, AMBER, -5), (0.86, 0.15, 0.22, TEAL, 6)):
+    # two flags on poles, cropped by the top of the frame. A straight-edged quad read
+    # as a sheet of coloured paper floating over the stand, so the cloth now has a
+    # wavy trailing edge and the pole is drawn under it.
+    for fx, fw, fh, col, angle in ((0.11, 0.115, 0.20, AMBER, -4), (0.89, 0.10, 0.17, TEAL, 5)):
         bw, bh = int(W * fw), int(H * fh)
-        flag = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        flag = Image.new("RGBA", (bw, bh + int(bh * 0.12)), (0, 0, 0, 0))
         fd = ImageDraw.Draw(flag)
-        fd.polygon([(0, 0), (bw, bh * 0.07), (bw * 0.97, bh), (bw * 0.03, bh * 0.93)],
-                   fill=_rgba(col))
-        fd.polygon([(0, 0), (bw * 0.30, bh * 0.02), (bw * 0.28, bh * 0.95), (bw * 0.03, bh * 0.93)],
-                   fill=_rgba(_lighter(col, 0.20)))
+        edge = [
+            (bw, bh * (0.10 + 0.05 * math.sin(i * 1.7))) for i in range(0, 9)
+        ]
+        wave = [(bw * (1 - i / 8), bh * 1.02 + bh * 0.10 * math.sin(i * 1.9)) for i in range(9)]
+        fd.polygon([(0, 0), *edge, *wave, (0, bh * 1.02)], fill=_rgba(col))
+        fd.polygon([(0, 0), (bw * 0.26, bh * 0.03), *[
+            (bw * 0.24, bh * 1.0 + bh * 0.08 * math.sin(i * 1.9)) for i in range(9)
+        ], (0, bh * 1.02)], fill=_rgba(_lighter(col, 0.18)))
         flag = flag.rotate(angle, resample=Image.BICUBIC, expand=True)
-        px, py = int(W * fx - flag.width / 2), int(H * 0.02)
-        img.alpha_composite(_blur(flag, 1.0), (px, py))
+        px, py = int(W * fx - flag.width / 2), int(H * 0.015)
         pole, pd = _layer()
-        pd.line([(px + 6, py), (px + 6, H * 0.60)], fill=_rgba(_darker(NAVY, 0.60)),
-                width=max(5, int(H * 0.008)))
+        pd.line([(px + int(bw * 0.06), py), (px + int(bw * 0.06), H * 0.58)],
+                fill=_rgba(_darker(NAVY, 0.58)), width=max(5, int(H * 0.007)))
         img.alpha_composite(pole)
+        img.alpha_composite(_blur(flag, 0.8), (px, py))
 
     # the banner draped over the front rail, running out of frame on both sides
     banner, bd = _layer()
@@ -665,11 +671,22 @@ def _scene_crowd(scene: dict[str, Any], rng: random.Random) -> Image.Image:
                fill=_rgba(CREAM))
     bd.polygon([(-40, H * 0.735), (W + 40, H * 0.705), (W + 40, H * 0.745), (-40, H * 0.775)],
                fill=_rgba(_darker(CREAM, 0.10)))
-    blocks = ((0.03, 0.09, NAVY), (0.14, 0.05, AMBER), (0.21, 0.11, TEAL),
-              (0.34, 0.07, NAVY), (0.43, 0.13, AMBER), (0.58, 0.06, NAVY),
-              (0.66, 0.10, TEAL), (0.78, 0.08, NAVY), (0.88, 0.09, AMBER))
-    for bx, bw, col in blocks:
-        bd.rectangle([W * bx, H * 0.805, W * (bx + bw), H * 0.885], fill=_rgba(col))
+    # Advertising hoardings, not a row of colour chips: each board carries two bars of
+    # suggestion-of-letters, which is how a hoarding reads at this distance.
+    boards = ((0.02, 0.20, NAVY), (0.235, 0.24, AMBER), (0.49, 0.18, TEAL),
+              (0.685, 0.30, NAVY))
+    for bx, bw, col in boards:
+        x0, x1 = W * bx, W * (bx + bw)
+        bd.rectangle([x0, H * 0.800, x1, H * 0.890], fill=_rgba(col))
+        bar = CREAM if col != AMBER else NAVY
+        for row, (frac, width) in enumerate(((0.30, 0.46), (0.60, 0.30))):
+            bd.rectangle(
+                [x0 + (x1 - x0) * 0.10, H * (0.800 + 0.028 + row * 0.032),
+                 x0 + (x1 - x0) * (0.10 + width), H * (0.800 + 0.046 + row * 0.032)],
+                fill=_rgba(bar, 225),
+            )
+        bd.line([(x1, H * 0.800), (x1, H * 0.890)], fill=_rgba(_darker(CREAM, 0.28)),
+                width=max(2, int(H * 0.004)))
     bd.polygon([(-40, H * 0.885), (W + 40, H * 0.845), (W + 40, H * 0.90), (-40, H * 0.945)],
                fill=_rgba(_darker(CREAM, 0.14)))
     img.alpha_composite(banner)
