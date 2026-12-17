@@ -65,6 +65,33 @@ class TacticalDiagram(BaseModel):
     labels: list[str] = Field(default_factory=list)
 
 
+_LABEL_KEYS = {"title", "heading", "headline", "text", "label", "caption", "subtext", "subtitle", "value"}
+
+
+def flatten_text(value: Any) -> Any:
+    """Coerce a model's richer-than-asked structure into the string we asked for.
+
+    Models routinely answer "on_screen_text" with ``{"heading": ..., "subtext": ...}``
+    even when the schema says string, and that is a reasonable thing to write. It is
+    not worth failing a storyboard over: the fields are production notes, so the
+    structure is flattened into readable text and the scene keeps going.
+    """
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, (int, float, bool)):
+        return str(value)
+    if isinstance(value, list):
+        return " · ".join(part for part in (flatten_text(item) for item in value) if part)
+    if isinstance(value, dict):
+        labelled = [flatten_text(item) for key, item in value.items() if str(key).lower() in _LABEL_KEYS]
+        if labelled and len(labelled) == len(value):
+            return " · ".join(part for part in labelled if part)
+        return " · ".join(
+            f"{key}: {flatten_text(item)}" for key, item in value.items() if flatten_text(item)
+        )
+    return str(value)
+
+
 class StoryboardScene(BaseModel):
     scene_id: str
     title: str
@@ -81,6 +108,29 @@ class StoryboardScene(BaseModel):
     audio: str | None = None
     research_refs: list[str] = Field(default_factory=list)
     image_qa_status: str = "PENDING"
+
+    @field_validator(
+        "title",
+        "narration",
+        "visual_description",
+        "illustration_prompt",
+        "background",
+        "animation",
+        "camera",
+        "on_screen_text",
+        "audio",
+        mode="before",
+    )
+    @classmethod
+    def _text_fields(cls, value: Any) -> Any:
+        return flatten_text(value)
+
+    @field_validator("characters", "research_refs", mode="before")
+    @classmethod
+    def _text_lists(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return list(value.values())
+        return value
 
     @field_validator("scene_id")
     @classmethod

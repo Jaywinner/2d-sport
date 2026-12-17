@@ -113,8 +113,9 @@ duration_sec, a visual_description an illustrator could draw, an illustration_pr
 characters (recurring cast only: Manager, Midfielder, Analyst, Supporter), background,
 animation (one of slow_push_in, slow_zoom_out, pan_left, pan_right, tactical_arrows,
 label_reveal, stat_counter, formation_build, timeline_wipe), camera (same vocabulary),
-on_screen_text (short label or null), tactical_diagram (with type and labels, or null),
-audio notes, and research_refs (claims from the brief this scene relies on).
+on_screen_text (a plain short string such as "Juego de Posición", never an object),
+tactical_diagram (with type and labels, or null), audio (a plain string of notes, never
+an object), and research_refs (claims from the brief this scene relies on).
 
 Rules: do not repeat the same static composition back to back; use tactical diagrams
 whenever formations or movement are explained; keep narration slices contiguous and
