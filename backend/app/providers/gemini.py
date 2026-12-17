@@ -158,6 +158,12 @@ class GeminiClient:
                         headers=self._headers(),
                         json=self._request_body(model, body),
                     )
+                # "This model is currently experiencing high demand" is a spike, not a
+                # bad request: wait it out here rather than requeueing the whole job,
+                # which would replay every earlier stage.
+                if response.status_code >= 500 and attempt + 1 < self.config.transport_attempts:
+                    time.sleep(3 * (attempt + 1))
+                    continue
                 break
             except (httpx.ReadTimeout, httpx.ConnectError, httpx.RemoteProtocolError) as exc:
                 if attempt + 1 >= self.config.transport_attempts:
