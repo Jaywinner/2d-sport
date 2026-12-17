@@ -104,3 +104,34 @@ def test_a_storyboard_written_for_the_shot_library_names_its_shot():
 
     assert scene_kind({"background": "crowd", "visual_description": "a manager watches"}) == "crowd"
     assert scene_kind({"background": "board", "visual_description": "the build-up"}) == "board"
+
+
+def test_the_prompt_does_not_forbid_what_the_illustrator_draws():
+    """The studio's own prompt used to ban the label chips the studio draws.
+
+    Inspection enforced that ban, so every diagram scene was rejected for a text
+    artifact it was asked to contain. The art direction, the illustration prompt and
+    the inspector now agree: chips and shirt numbers belong to a diagram, and grass
+    is muted sage green rather than a palette violation.
+    """
+    from app.art import ART_DIRECTION, build_illustration_prompt, inspection_prompt
+
+    assert "Diagram labels" in ART_DIRECTION
+    assert "muted sage" in ART_DIRECTION
+    assert "no text, letters, numbers" not in ART_DIRECTION
+
+    diagram_scene = {
+        "scene_id": "S02",
+        "title": "Shape",
+        "background": "board",
+        "visual_description": "a whiteboard of the build-up shape",
+        "illustration_prompt": "a tactics board with magnets",
+        "tactical_diagram": {"type": "positional shape", "labels": ["False nine"]},
+    }
+    prompt = build_illustration_prompt(diagram_scene)
+    assert "label chips and shirt numbers" in prompt
+
+    inspection = inspection_prompt(diagram_scene)
+    assert "SHOT: board" in inspection
+    assert "house style" in inspection
+    assert "muted sage green" in inspection

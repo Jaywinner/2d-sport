@@ -31,8 +31,14 @@ titles, subjects placed on thirds, horizon lines level, no busy corners.
 Pitch and tactics: top-down or high three-quarter views, cream touchlines on a
 muted green surface, players as flat silhouettes, arrows in warm yellow with
 consistent weight.
-Hard rules: no text, letters, numbers, logos, crests, watermarks, signatures,
-sponsor marks or flags of real organisations. No photographic realism, no 3D
+Pitch green: grass is the one colour outside the six, drawn as muted sage
+(#4C7A5A) and shaded to (#3E6A4E). Green appears only on a pitch, never on a
+figure, a wall or a sky.
+Diagram labels: a diagram carries short label chips and shirt numbers. That text
+is part of the shot, set in the studio's type, and belongs to the diagram — it is
+the only text allowed anywhere in the artwork.
+Hard rules: no headline, slogan, caption, logo, crest, watermark, signature,
+sponsor mark or flag of a real organisation. No photographic realism, no 3D
 renders, no gradient meshes, no drop shadows heavier than 12% opacity.
 """
 
@@ -153,6 +159,11 @@ def build_illustration_prompt(
     parts.append(
         "Composition: wide cinematic frame, key subjects in the central horizontal band."
     )
+    if diagram:
+        parts.append(
+            "Short label chips and shirt numbers on the diagram are intended and belong "
+            "to the shot; no other text."
+        )
     if reference_notes:
         parts.append(f"Keep character designs consistent: {_clip(reference_notes, 160)}")
     if feedback and attempt > 1:
@@ -166,11 +177,33 @@ def inspection_prompt(scene: dict[str, Any], art_direction: str | None = None) -
 
 Evaluate the attached illustration against the scene requirement below.
 
+SHOT: {scene.get('background') or 'not named'}
 SCENE: {scene.get('scene_id')} — {scene.get('title')}
 INTENDED MEANING: {scene.get('visual_description')}
 SCENE PROMPT THAT WAS USED: {scene.get('illustration_prompt')}
 EXPECTED CHARACTERS: {', '.join(characters) if characters else 'no specific recurring character'}
 TACTICAL DIAGRAM REQUIRED: {'yes' if scene.get('tactical_diagram') else 'no'}
+
+THE STUDIO'S SHOT LIBRARY
+This studio draws a fixed set of shots: touchline (a manager in a long coat
+watching from the touchline), stadium (a floodlit bowl and wide pitch), crowd (a
+packed stand, a banner and flags), board (a tactical whiteboard with magnets,
+arrows and label chips), pitch (the whole pitch from above with both teams in
+formation), press (a manager at a press table with microphones), trophy (a cup on
+a plinth with confetti). The SHOT named above is the requirement: judge scene
+accuracy against that shot, and against whether the frame carries the idea the
+narration is making.
+
+WHAT THIS HOUSE STYLE IS ALLOWED TO DO
+- People are drawn from behind or at a distance, in flat vector, without a
+  rendered face. An anonymous back-of-head figure standing in for a named public
+  figure is the house style, not a wrong subject and not a critical defect.
+- Grass is muted sage green (#4C7A5A); that is the pitch tone and not a palette
+  violation. Green on anything that is not a pitch is a violation.
+- A diagram carries short label chips and shirt numbers. On a diagram that text
+  is intended and is not a text artifact. A headline, slogan or caption is.
+- A shot shows a moment, not a likeness: "the manager watches" does not have to
+  show the specific gesture the script mentions.
 
 ART DIRECTION:
 {art_direction or ART_DIRECTION}
@@ -183,10 +216,10 @@ Score a criterion at 100 when it does not apply to the scene: a trophy room has 
 characters to keep consistent, so character_consistency is 100, not 0. Do not
 average across criteria you cannot judge; judge the artwork that is there.
 
-Mark a critical defect (which forces rejection regardless of score) for: wrong
-subject, completely incorrect scene, severe anatomical defects, major character
-inconsistency, unusable dimensions, watermarks, brand marks, or text that damages
-the composition — a headline or slogan over the subject, legible words that
+Mark a critical defect (which forces rejection regardless of score) for: the wrong
+shot entirely (a board where a crowd was named), severe anatomical defects, major
+character inconsistency, unusable dimensions, watermarks, brand marks, or text that
+damages the composition — a headline or slogan over the subject, legible words that
 contradict the scene, a large text block covering important detail.
 
 Incidental marks are not critical defects: a small number on a shirt, a crest-sized
