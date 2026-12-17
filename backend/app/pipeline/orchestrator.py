@@ -21,7 +21,7 @@ from .content import load_research, load_script, load_storyboard, run_research, 
 from .context import StageContext
 from .illustrations import approved_illustration, run_illustrations, SceneBlocked
 from .narration import narration_map, run_narration
-from .render import build_render_plan, render_episode
+from .render import PLAN_VERSION, build_render_plan, render_episode
 from .video_qa import apply_qa_outcome, run_video_qa
 
 
@@ -44,6 +44,8 @@ def run_episode_pipeline(conn: sqlite3.Connection, episode_id: str, job_id: str)
         providers=providers,
     )
     episode = ctx.episode()
+    ctx.correction_round = _resume_round(conn, episode_id)
+    _apply_manual_retry(conn, episode_id, job_id)
 
     ok, reason = assets.has_capacity(conn, required_bytes=80 * 1024 * 1024)
     if not ok:
@@ -90,13 +92,7 @@ def run_episode_pipeline(conn: sqlite3.Connection, episode_id: str, job_id: str)
         ctx.log("Reusing existing narration segments")
 
     # 6. Render + 7. Video QA with a bounded correction loop ------------------
-    corrections = int(
-        conn.execute(
-            "SELECT COUNT(*) AS n FROM qa_reports WHERE episode_id=? AND kind='video'",
-            (episode_id,),
-        ).fetchone()["n"]
-        or 0
-    )
+    corrections = int(ctx.episode().get("correction_attempts") or 0)
     while True:
         episode = ctx.episode()
         if not episode.get("video_key"):
@@ -125,6 +121,9 @@ def run_episode_pipeline(conn: sqlite3.Connection, episode_id: str, job_id: str)
                 reason="video_qa_failed",
             )
         corrections += 1
+        conn.execute(
+            "UPDATE episodes SET correction_attempts=? WHERE id=?", (corrections, episode_id)
+        )
         ctx.log(
             "Video QA failed; regenerating flagged scenes and re-rendering",
             level="warn",
@@ -137,6 +136,47 @@ def run_episode_pipeline(conn: sqlite3.Connection, episode_id: str, job_id: str)
         except SceneBlocked as exc:
             raise BlockedError(str(exc), reason="image_review_required") from exc
         ctx.update_episode(video_key=None, qa_verdict=None, qa_score=None)
+
+
+def _apply_manual_retry(conn: sqlite3.Connection, episode_id: str, job_id: str) -> None:
+    """A human-requested retry starts a fresh attempt.
+
+    The previous render was produced by whatever the operator has just fixed, and
+    the correction budget was spent on it, so reusing either would reproduce the
+    same failure and call it a retry.
+    """
+    row = conn.execute("SELECT payload FROM jobs WHERE id=?", (job_id,)).fetchone()
+    payload = (row["payload"] if row else "") or ""
+    if "manual retry" not in payload:
+        return
+    conn.execute(
+        "UPDATE episodes SET correction_attempts=0, video_key=NULL, qa_verdict=NULL WHERE id=?",
+        (episode_id,),
+    )
+    conn.execute(
+        "INSERT INTO job_events(episode_id, level, message, created_at) VALUES(?,?,?,?)",
+        (episode_id, "info", "Manual retry: previous render and correction budget reset", iso()),
+    )
+
+
+def _resume_round(conn: sqlite3.Connection, episode_id: str) -> int:
+    """Which image-attempt round this run starts in.
+
+    Attempts are counted per round, so a retry that reuses the previous round
+    arrives with its three attempts already spent and blocks again within a second
+    — even after the provider that caused the failures has been fixed. Starting a
+    new round after a rejection gives the retry a real budget.
+    """
+    row = conn.execute(
+        "SELECT COALESCE(MAX(correction_round), 0) AS round, "
+        "SUM(CASE WHEN status IN ('REJECTED','BLOCKED') THEN 1 ELSE 0 END) AS failed "
+        "FROM illustrations WHERE episode_id=?",
+        (episode_id,),
+    ).fetchone()
+    if not row:
+        return 0
+    current = int(row["round"] or 0)
+    return current + 1 if int(row["failed"] or 0) > 0 else current
 
 
 def _load_plan(ctx: StageContext) -> dict[str, Any] | None:

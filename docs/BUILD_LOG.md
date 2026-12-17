@@ -339,3 +339,83 @@ Full suite 98 passed, 1 skipped. `tsc --noEmit` clean.
 worker, so a quota stop there is a failed run. The workflow therefore stays a
 once-a-day 09:00 UTC job and the caps only bound what one run may spend. Recorded
 in `docs/QUOTA_BUDGET.md`.
+
+---
+
+## Phase 12 — a keyless free stack, so a live episode does not need a key
+
+**Why.** Every keyed free tier was spent (Gemini text 20/day, Workers AI images
+16/day), and a spent tier parks the job until midnight. That is correct behaviour,
+but it left no way to produce an episode on demand. Four providers were added behind
+the existing interfaces, none of which needs an account, a key or a card:
+
+| Capability | Provider | File |
+|---|---|---|
+| Text | llama.cpp + Qwen2.5-3B-Instruct q4_k_m on the CPU | `app/providers/local.py` |
+| Images | pollinations.ai (keyless Flux) | `app/providers/pollinations.py` |
+| Narration | Piper `en_GB-alan-medium`, CPU | `app/providers/piper.py` |
+| Inspection | the existing rule-based inspector | `app/providers/offline.py` |
+
+`PROVIDER_MODE=free` selects all four; each still has its own `*_PROVIDER` override.
+`scripts/fetch-free-models.sh` downloads the two model files (1.8 GB + 60 MB).
+
+**Bugs found and fixed while getting one episode through:**
+
+1. *Anonymous Flux returns 1024×576.* Below the 1024 px short-side minimum, so every
+   image scored `unusable_dimensions` and the scene blocked. The provider now asks
+   for a canvas large enough to survive the cap and crops to 16:9.
+2. *The anonymous tier stamps a watermark that `nologo=true` ignores.* It sat in the
+   bottom-right of the frame, inside the lower third. The provider now crops 7% off
+   both dimensions (16:9 preserved, corner gone) and records `watermark_crop` on the
+   asset.
+3. *A retry could not fix anything.* The correction budget was counted from every
+   video QA report ever written, so a blocked episode retried straight back into
+   `BLOCKED` with the old render. Manual retries now clear `video_key` and restore
+   `episodes.correction_attempts`; the attempt is recorded in the job log.
+4. *A model's duration guess left 60% of the episode silent.* Scene length was
+   `max(2.5, audio + 0.9, planned * 0.5)`, and the local model guessed 30 s per scene
+   for a 30 s episode, so three 15 s scenes carried 17 s of narration. Video QA
+   failed `narration_coverage` at 38%, correctly. Narration now drives the cut: a
+   scene stretches to at most 1.8× its own audio. `PLAN_VERSION` invalidates plans
+   cached under the old rule.
+5. *Piper's `length_scale` is not a `synthesize_wav` keyword.* Passing it raised
+   `wave.Error: # channels not specified` from inside Piper. Speed now goes through
+   `SynthesisConfig(length_scale=...)`.
+6. *One malformed log row took the episode page down.* `job_events.data` held a raw
+   traceback, and `GET /api/episodes/{id}` parsed every `data` column as JSON, so the
+   page 500'd. Tracebacks are stored as `{"traceback": ...}` and reads go through a
+   tolerant parser.
+7. *A 3B model asked for 16k–24k tokens generates for twenty minutes.* The local
+   provider now clamps to `LOCAL_LLM_MAX_TOKENS` (default 3072; the demo ran with
+   1200).
+8. *Offline providers were consuming paid budget slots.* `metered = False` on the
+   local, Piper and rule-based providers; the ledger still bounds the vendors that
+   count against a free tier.
+9. *"Development dry run" was stamped on a real episode.* `is_simulated` counted the
+   inspector, so genuine artwork and a genuine voice were labelled fake. It now
+   follows text, image and narration only; the heuristic inspector is reported
+   separately as `vision_is_rule_based`.
+
+**Tested live, end to end.** Episode `91dfd8e35896`, "Why the False Nine Keeps Coming
+Back", 30 s target, on 4 vCPU:
+
+- research → script → storyboard: 6 min (local model)
+- 3 illustrations, all approved first attempt at 93.5/100, watermark cropped: 4 min
+- Piper narration, 3 segments, QA pass
+- Remotion render 1920×1080 @ 30 fps: 2 min
+- video QA: **PASS, 100/100** — container, streams, resolution, frame rate, duration,
+  file size, black frames, frozen frames, frame extraction, audio level, clipping
+- delivered **26.75 s, 10.0 MB**, `AWAITING_APPROVAL`, expires 2026-12-24 08:48 UTC
+
+Total: 25 minutes from topic to a reviewable video, with no account and no key.
+
+**Tests.** `test_local_and_offline_providers_are_not_metered` proves a local model and
+a keyless image provider can be called twice against a cap of 1 without raising
+`BudgetSpent`. Full suite 98 passed, 1 skipped.
+
+**Known limitations.** The 3B model is slow and blunt: its research brief cites
+plausible outlets rather than verified URLs, so a free-mode episode is a production
+test, not a publishable script. The rule-based inspector cannot see a wrong subject or
+a watermark — it checks dimensions, flatness and colour, nothing semantic. Watermark
+removal is a crop, not a repair. Free-mode episodes are only labelled a dry run when
+text, images or narration are simulated.

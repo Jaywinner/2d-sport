@@ -284,6 +284,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         "illustrations": {"correction_round": "INTEGER NOT NULL DEFAULT 0"},
         # A job that paused on a quota waits here until the allowance resets.
         "jobs": {"run_after": "TEXT"},
+        # Correction rounds spent on this episode; a human retry restores it.
+        "episodes": {"correction_attempts": "INTEGER NOT NULL DEFAULT 0"},
     }
     for table, columns in added.items():
         existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}

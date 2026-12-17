@@ -196,9 +196,48 @@ IMAGE_PROVIDER=cloudflare         # ...and real illustrations
 
 Episodes built that way are labelled a dry run in the dashboard, and every asset
 records which provider produced it, so a simulated script is never presented as a
-researched one. Any mixture that includes an offline provider is
-reported as a dry run in the dashboard, and the episode page names the provider
-that produced each asset.
+researched one. Any mixture whose words, artwork or voice come from an offline
+provider is reported as a dry run, and the episode page names the provider that
+produced each asset. A rule-based inspector does not by itself make an episode a dry
+run: the pictures and the voice are real, only the judging is heuristic.
+
+### The keyless free stack
+
+Everything below runs with no account, no API key and no card, which is what makes
+a live episode possible when every keyed free tier is spent:
+
+```bash
+PROVIDER_MODE=free
+TEXT_PROVIDER=local               # llama.cpp + Qwen2.5-3B-Instruct on the CPU
+IMAGE_PROVIDER=pollinations       # pollinations.ai, keyless Flux
+TTS_PROVIDER=piper                # Piper neural voices, on the CPU
+VISION_PROVIDER=offline           # the rule-based inspector
+QUOTA_TEXT_PER_DAY=40             # local calls are not metered, this bounds the rest
+QUOTA_IMAGE_PER_DAY=60
+```
+
+Each piece is a normal provider behind the same interface, so any one of them can be
+swapped back to Gemini or Workers AI with one variable.
+
+- **Text** (`app/providers/local.py`): a quantised GGUF model served by llama.cpp on
+  the worker's CPU. Free and unlimited, but slow — a research brief takes minutes,
+  not seconds — and blunter than Gemini. Download once with
+  `scripts/fetch-free-models.sh`; set `LOCAL_LLM_MODEL` to move it.
+- **Images** (`app/providers/pollinations.py`): keyless Flux. The anonymous tier caps
+  the canvas and stamps a corner watermark that `nologo=true` does not remove, so the
+  provider crops the stamped band (7% off both dimensions, which keeps 16:9) and
+  records `watermark_crop` on the asset.
+- **Narration** (`app/providers/piper.py`): `en_GB-alan-medium`, a British documentary
+  read. Speed is Piper's `length_scale`, so the studio's speed setting maps onto it.
+- **Inspection** (`app/providers/offline.py`): a rule-based inspector. It checks
+  dimensions, flatness, colour spread and the art direction's own metadata, and it
+  cannot see a watermark or a wrong subject. It is reported as
+  `vision_is_rule_based` in `/api/config` so the operator knows the judging is
+  heuristic.
+
+Because these providers are local or keyless, they are marked `metered = False` and
+never consume a paid daily slot; the quota ledger still bounds the vendors that
+count against a free tier.
 
 Model names change on both vendors. `CLOUDFLARE_IMAGE_MODEL` and the `GEMINI_*_MODEL`
 variables exist so you can move without a code change; verify the current ids

@@ -320,3 +320,20 @@ def test_request_body_drops_thinking_after_a_refusal():
     assert "thinkingConfig" not in stripped["generationConfig"]
     assert stripped["generationConfig"]["maxOutputTokens"] == 64
     assert body["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "minimal"}
+
+
+def test_local_and_offline_providers_are_not_metered(db):
+    """A local model or a rule-based inspector must not spend a paid daily slot."""
+    from app.providers.budgeted import budgeted_bundle
+    from app.providers.offline import build_offline_providers
+
+    text, vision, image, tts = build_offline_providers()
+    bundle = budgeted_bundle(
+        db,
+        type("B", (), {"mode": "offline", "text": text, "vision": vision, "image": image, "tts": tts})(),
+        {"text": 1, "vision": 1, "image": 1, "tts": 1},
+    )
+    # Two calls each would raise BudgetSpent if they were metered.
+    for _ in range(2):
+        bundle.text.generate_text("hello", system="be brief")
+        bundle.image.generate("a football pitch, flat vector", aspect_ratio="16:9")

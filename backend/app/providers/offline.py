@@ -107,6 +107,7 @@ def _script_from_prompt(prompt: str) -> dict[str, Any] | None:
 
 class OfflineTextProvider(TextProvider):
     name = "offline-template"
+    metered = False
 
     def generate_text(
         self,
@@ -388,6 +389,7 @@ class OfflineImageProvider(ImageProvider):
     """
 
     name = "offline-flat-vector"
+    metered = False
 
     def generate(
         self,
@@ -424,6 +426,7 @@ class OfflineVisionProvider(VisionProvider):
     """Rule-based inspector: real pixel statistics + the renderer's manifest."""
 
     name = "offline-rule-inspector"
+    metered = False
 
     def inspect_image(
         self,
@@ -587,6 +590,7 @@ class OfflineTTSProvider(TTSProvider):
     """espeak-ng narration: real audio with real durations, clearly labelled."""
 
     name = "offline-espeak"
+    metered = False
 
     def __init__(self) -> None:
         self.binary = shutil.which("espeak-ng") or shutil.which("espeak")

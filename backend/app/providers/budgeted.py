@@ -112,6 +112,10 @@ class _Metered:
     def __getattr__(self, item: str) -> Any:
         return getattr(self._inner, item)
 
+    @property
+    def metered(self) -> bool:
+        return bool(getattr(self._inner, "metered", True))
+
     def _model(self, explicit: str | None) -> str:
         return explicit or getattr(getattr(self._inner, "config", None), "model", "") or ""
 
@@ -119,9 +123,11 @@ class _Metered:
         cached = self._cache.get(key)
         if cached is not None:
             return json.loads(cached)
-        self._ledger.check(self.kind)
+        if self.metered:
+            self._ledger.check(self.kind)
         value = call()
-        self._ledger.record(self.kind, provider=self.name, model=self._model(None))
+        if self.metered:
+            self._ledger.record(self.kind, provider=self.name, model=self._model(None))
         self._cache.put(key, kind=self.kind, provider=self.name, model=self._model(None),
                         payload=json.dumps(value, default=str))
         return value
@@ -184,11 +190,13 @@ class BudgetedImage(_Metered, ImageProvider):
                 height=stored.get("height"),
                 metadata=stored.get("metadata") or {},
             )
-        self._ledger.check(self.kind)
+        if self.metered:
+            self._ledger.check(self.kind)
         image = self._inner.generate(
             prompt, aspect_ratio=aspect_ratio, reference_images=reference_images,
             negative_prompt=negative_prompt, model=model, scene_meta=scene_meta)
-        self._ledger.record(self.kind, provider=self.name, model=image.model)
+        if self.metered:
+            self._ledger.record(self.kind, provider=self.name, model=image.model)
         self._cache.put_media(
             key,
             kind=self.kind,
@@ -224,9 +232,11 @@ class BudgetedTTS(_Metered, TTSProvider):
                 sample_rate=stored.get("sample_rate"),
                 metadata=stored.get("metadata") or {},
             )
-        self._ledger.check(self.kind)
+        if self.metered:
+            self._ledger.check(self.kind)
         audio = self._inner.synthesize(text, voice=voice, style=style, speed=speed, model=model)
-        self._ledger.record(self.kind, provider=self.name, model=audio.model)
+        if self.metered:
+            self._ledger.record(self.kind, provider=self.name, model=audio.model)
         self._cache.put_media(
             key,
             kind=self.kind,

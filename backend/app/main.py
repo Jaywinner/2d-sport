@@ -227,6 +227,22 @@ class ApprovalRequest(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
 
 
+def _maybe_json(value: Any) -> Any:
+    """Parse a JSON column, tolerating rows written by older builds.
+
+    An unparsable value used to take the whole episode page down with a 500; a
+    single malformed log row must never hide a finished video from its owner.
+    """
+    if not value:
+        return None
+    if isinstance(value, (dict, list)):
+        return value
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return {"raw": str(value)}
+
+
 def _episode_or_404(conn, episode_id: str) -> dict[str, Any]:
     row = conn.execute("SELECT * FROM episodes WHERE id=?", (episode_id,)).fetchone()
     if row is None:
@@ -381,18 +397,18 @@ def episode_detail(episode_id: str, user: dict[str, Any] = Depends(require_auth)
         ]
         for segment in narration:
             segment["url"] = assets.signed_url(segment["storage_key"]) if segment["storage_key"] else None
-            segment["qa"] = json.loads(segment["qa"]) if segment["qa"] else None
+            segment["qa"] = _maybe_json(segment["qa"])
         qa_reports = [
             {
                 **{k: row[k] for k in row.keys() if k != "payload"},
-                "payload": json.loads(row["payload"]),
+                "payload": _maybe_json(row["payload"]),
             }
             for row in conn.execute(
                 "SELECT * FROM qa_reports WHERE episode_id=? ORDER BY created_at", (episode_id,)
             ).fetchall()
         ]
         events = [
-            {**dict(row), "data": json.loads(row["data"]) if row["data"] else None}
+            {**dict(row), "data": _maybe_json(row["data"])}
             for row in conn.execute(
                 "SELECT * FROM job_events WHERE episode_id=? ORDER BY id DESC LIMIT 200",
                 (episode_id,),

@@ -10,6 +10,7 @@ and it keeps working when no browser is open.
 
 from __future__ import annotations
 
+import json
 import logging
 import signal
 import time
@@ -112,7 +113,7 @@ def process_job(job: dict[str, Any]) -> None:
                     job["episode_id"],
                     "error",
                     "Unhandled pipeline error",
-                    traceback.format_exc()[-3000:],
+                    json.dumps({"traceback": traceback.format_exc()[-3000:]}),
                     iso(),
                 ),
             )

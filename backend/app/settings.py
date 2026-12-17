@@ -127,6 +127,89 @@ class CloudflareImageConfig:
 
 
 @dataclass
+class PollinationsConfig:
+    """Free, keyless text and image generation (pollinations.ai).
+
+    No account and no key: this is what lets a live episode be produced while a
+    keyed free tier is spent. Limits are per IP and unpublished, so the budget
+    ledger still applies and a 429 parks the job rather than switching vendor.
+    """
+
+    token: str | None = field(default_factory=lambda: _env("POLLINATIONS_TOKEN"))
+    text_model: str = field(
+        default_factory=lambda: _env("POLLINATIONS_TEXT_MODEL", "") or ""
+    )
+    image_model: str = field(
+        default_factory=lambda: _env("POLLINATIONS_IMAGE_MODEL", "flux") or "flux"
+    )
+    text_url: str = field(
+        default_factory=lambda: _env(
+            "POLLINATIONS_TEXT_URL", "https://text.pollinations.ai/openai"
+        )
+        or "https://text.pollinations.ai/openai"
+    )
+    image_url: str = field(
+        default_factory=lambda: _env(
+            "POLLINATIONS_IMAGE_URL", "https://image.pollinations.ai/prompt"
+        )
+        or "https://image.pollinations.ai/prompt"
+    )
+    timeout: int = field(default_factory=lambda: _env_int("POLLINATIONS_TIMEOUT", 180))
+
+
+@dataclass
+class LocalLLMConfig:
+    """A quantised GGUF model on the CPU: free, offline, no quota.
+
+    Used for research, script and storyboard when keyed free tiers are spent or the
+    machine has no network. Slower and blunter than Gemini, but it cannot run out.
+    """
+
+    model_path: Path = field(
+        default_factory=lambda: Path(
+            _env(
+                "LOCAL_LLM_MODEL",
+                str(BASE_DIR / "var" / "models" / "qwen2.5-3b-instruct-q4_k_m.gguf"),
+            )
+            or str(BASE_DIR / "var" / "models" / "qwen2.5-3b-instruct-q4_k_m.gguf")
+        )
+    )
+    n_ctx: int = field(default_factory=lambda: _env_int("LOCAL_LLM_CTX", 12288))
+    n_threads: int = field(default_factory=lambda: _env_int("LOCAL_LLM_THREADS", 4))
+    max_tokens: int = field(default_factory=lambda: _env_int("LOCAL_LLM_MAX_TOKENS", 3072))
+    temperature: float = field(
+        default_factory=lambda: float(_env("LOCAL_LLM_TEMPERATURE", "0.4") or 0.4)
+    )
+
+    @property
+    def available(self) -> bool:
+        return self.model_path.exists()
+
+
+@dataclass
+class PiperConfig:
+    """Local neural narration: a voice file, no quota, no network."""
+
+    model_path: Path = field(
+        default_factory=lambda: Path(
+            _env(
+                "PIPER_VOICE_MODEL",
+                str(BASE_DIR / "var" / "voices" / "en_GB-alan-medium.onnx"),
+            )
+            or str(BASE_DIR / "var" / "voices" / "en_GB-alan-medium.onnx")
+        )
+    )
+    voice: str = field(
+        default_factory=lambda: _env("PIPER_VOICE", "en_GB-alan-medium") or "en_GB-alan-medium"
+    )
+    sample_rate: int = field(default_factory=lambda: _env_int("PIPER_SAMPLE_RATE", 22050))
+
+    @property
+    def available(self) -> bool:
+        return self.model_path.exists()
+
+
+@dataclass
 class R2Config:
     account_id: str | None = field(default_factory=lambda: _env("R2_ACCOUNT_ID"))
     access_key_id: str | None = field(default_factory=lambda: _env("R2_ACCESS_KEY_ID"))
@@ -178,6 +261,9 @@ class Settings:
     provider_mode: str = field(default_factory=lambda: _env("PROVIDER_MODE", "offline") or "offline")
     gemini: GeminiConfig = field(default_factory=GeminiConfig)
     cloudflare: CloudflareImageConfig = field(default_factory=CloudflareImageConfig)
+    pollinations: PollinationsConfig = field(default_factory=PollinationsConfig)
+    piper: PiperConfig = field(default_factory=PiperConfig)
+    local_llm: LocalLLMConfig = field(default_factory=LocalLLMConfig)
     # Capabilities can be split across vendors: ``PROVIDER_MODE=gemini`` with
     # ``IMAGE_PROVIDER=cloudflare`` narrates with Gemini TTS and draws with
     # Workers AI. An empty value means "follow PROVIDER_MODE". The same override
@@ -291,8 +377,10 @@ class Settings:
                 "PROVIDER_MODE=gemini but GEMINI_API_KEY is not set; the worker will "
                 "block jobs instead of falling back to a paid or simulated provider."
             )
-        if self.provider_mode not in {"gemini", "offline"}:
-            warnings.append(f"Unknown PROVIDER_MODE {self.provider_mode!r}; expected gemini or offline.")
+        if self.provider_mode not in {"gemini", "offline", "free"}:
+            warnings.append(
+                f"Unknown PROVIDER_MODE {self.provider_mode!r}; expected gemini, free or offline."
+            )
         for name, value in (
             ("IMAGE_PROVIDER", self.image_provider),
             ("TEXT_PROVIDER", self.text_provider),

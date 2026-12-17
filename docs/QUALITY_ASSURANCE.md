@@ -102,6 +102,34 @@ failed episode cannot be approved and cannot be downloaded as a finished film.
 3. The composition is re-rendered and QA runs again.
 4. Up to `MAX_VIDEO_CORRECTIONS` (default 3) rounds, then `BLOCKED` for a human.
 
+### When the inspector is a rule engine
+
+`VISION_PROVIDER=offline` (the default in `PROVIDER_MODE=free` and `offline`) replaces
+the vision model with a deterministic inspector. It measures what can be measured
+without eyes: dimensions, sharpness, colour spread, flatness, and the art-direction
+metadata the provider attached. It cannot judge a subject, a face, an anatomy error or
+a watermark.
+
+That is reported honestly rather than hidden:
+
+* `/api/config` sets `vision_is_rule_based`, and the dashboard shows it next to the
+  provider list;
+* every illustration record stores which inspector scored it;
+* a rule-engine `PASS` is weaker evidence than a vision-model `PASS`, so the operator
+  is expected to look at the contact sheet before approving an episode.
+
+An episode is only labelled a dry run when its **words, artwork or narration** come
+from a simulated provider. A heuristic inspector alone does not make real artwork
+fake, and the badge says so.
+
+### Watermarks from keyless image tiers
+
+The anonymous pollinations.ai tier stamps its address into the bottom-right corner and
+ignores `nologo=true`. The provider crops 7% off both dimensions before storing the
+asset — equal fractions, so 16:9 survives — and records `watermark_crop` in the asset
+metadata. This is a crop, not a repair: if a stamp ever moves somewhere the crop
+cannot reach, the illustration is rejected rather than shipped.
+
 ## 3. What the human still owns
 
 * editorial judgement: is the story fair, sourced and worth publishing?

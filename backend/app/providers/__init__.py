@@ -20,6 +20,9 @@ from __future__ import annotations
 from ..settings import get_settings
 from .base import ProviderBundle
 from .cloudflare import build_cloudflare_image_provider
+from .local import build_local_text_provider
+from .piper import build_piper_tts
+from .pollinations import build_pollinations_providers
 from .gemini import build_gemini_providers
 from .offline import build_offline_providers
 
@@ -43,11 +46,31 @@ def _build(kind: str):
     settings = get_settings()
     if kind == "gemini":
         return build_gemini_providers(settings.gemini)
+    if kind in {"free", "pollinations"}:
+        if kind == "pollinations":
+            text, image = build_pollinations_providers(settings.pollinations)
+            offline = build_offline_providers()
+            return (text, offline[1], image, offline[3])
+        # Keyless live services: Pollinations for research, script and artwork,
+        # local Piper for narration. Vision has no free keyless option, so the
+        # rule-based inspector stays and the dashboard says so.
+        text, image = build_pollinations_providers(settings.pollinations)
+        offline = build_offline_providers()
+        tts = build_piper_tts(settings.piper) if settings.piper.available else offline[3]
+        return (text, offline[1], image, tts)
+    if kind == "local":
+        # Local model for text, local Piper for narration; the other two slots are
+        # stand-ins that are only used when a capability explicitly asks for them.
+        offline = build_offline_providers()
+        tts = build_piper_tts(settings.piper) if settings.piper.available else offline[3]
+        return (build_local_text_provider(settings.local_llm), offline[1], offline[2], tts)
     if kind in {"offline", "cloudflare"}:
         # Workers AI serves images only; the rest of the tuple is a stand-in that is
         # never selected unless the image capability asks for it.
         return build_offline_providers()
-    raise ValueError(f"Unknown provider {kind!r}: use gemini, cloudflare (images) or offline")
+    raise ValueError(
+        f"Unknown provider {kind!r}: use gemini, cloudflare (images), free or offline"
+    )
 
 
 def get_providers() -> ProviderBundle:
@@ -87,6 +110,7 @@ def provider_status() -> dict:
     settings = get_settings()
     bundle = get_providers()
     image_is_cloudflare = bundle.image.name == "cloudflare"
+    vision_is_rules = bundle.has_rule_based_vision
     return {
         "mode": bundle.mode,
         "simulated": bundle.is_simulated,
@@ -100,11 +124,45 @@ def provider_status() -> dict:
         },
         "gemini_key_configured": settings.gemini.configured,
         "cloudflare_configured": settings.cloudflare.configured,
+        "pollinations": {
+            "text_model": settings.pollinations.text_model,
+            "image_model": settings.pollinations.image_model,
+        },
+        "piper_voice": settings.piper.voice if settings.piper.available else None,
+        "local_model": settings.local_llm.model_path.name if settings.local_llm.available else None,
+        "vision_is_rule_based": vision_is_rules,
         "notice": _notice(bundle),
     }
 
 
 def _notice(bundle: ProviderBundle) -> str:
+    if bundle.text.name == "local-llama":
+        narration = (
+            "a local Piper voice"
+            if bundle.tts.name == "piper"
+            else "offline espeak — install a Piper voice for a real narrator"
+        )
+        return (
+            "LOCAL MODE: research, script and storyboard run on a local quantised model "
+            f"({get_settings().local_llm.model_path.name}), illustrations come from "
+            f"{bundle.image.name} and narration is {narration}. Nothing is metered."
+        )
+    if bundle.text.name == "pollinations":
+        vision = (
+            "Illustration inspection is rule-based (dimensions, blankness, text and palette "
+            "checks) because no free keyless vision model is available; approve scenes by eye."
+            if bundle.has_rule_based_vision
+            else "Illustration inspection uses a vision model."
+        )
+        narration = (
+            f"narration is a local Piper voice ({bundle.tts.name})"
+            if bundle.tts.name == "piper"
+            else "narration is offline espeak — install a Piper voice for a real narrator"
+        )
+        return (
+            "FREE MODE: research, script and illustrations come from Pollinations.AI "
+            f"(keyless, free), {narration}. {vision}"
+        )
     if bundle.is_simulated:
         return (
             "DRY RUN: offline providers in use. No external AI service is called and no "

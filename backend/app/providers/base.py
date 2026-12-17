@@ -56,6 +56,9 @@ class GeneratedAudio:
 
 class TextProvider(abc.ABC):
     name: str = "abstract-text"
+    # False for providers that cost nothing to call (local models, rule-based
+    # inspectors): the daily budget guard must not spend a paid slot on them.
+    metered: bool = True
 
     @abc.abstractmethod
     def generate_json(
@@ -82,6 +85,7 @@ class TextProvider(abc.ABC):
 
 class VisionProvider(abc.ABC):
     name: str = "abstract-vision"
+    metered: bool = True
 
     @abc.abstractmethod
     def inspect_image(
@@ -99,6 +103,7 @@ class VisionProvider(abc.ABC):
 
 class ImageProvider(abc.ABC):
     name: str = "abstract-image"
+    metered: bool = True
 
     @abc.abstractmethod
     def generate(
@@ -115,6 +120,7 @@ class ImageProvider(abc.ABC):
 
 class TTSProvider(abc.ABC):
     name: str = "abstract-tts"
+    metered: bool = True
 
     @abc.abstractmethod
     def synthesize(
@@ -138,16 +144,22 @@ class ProviderBundle:
 
     @property
     def is_simulated(self) -> bool:
-        """True when any capability is served by an offline provider.
+        """True when the episode's words, artwork or voice are simulated.
 
-        Capabilities can be mixed (Gemini narration with Cloudflare images, or a
-        single offline capability), so the flag follows the providers themselves
-        rather than the mode string.
+        Vision is excluded on purpose: the rule-based inspector judges real
+        generated artwork, and flagging an episode as a dry run because its
+        *inspector* is heuristic would tell the operator the pictures are fake when
+        they are not. The inspector is reported separately as ``vision_is_rule_based``.
         """
         return any(
             provider.name.startswith("offline")
-            for provider in (self.text, self.vision, self.image, self.tts)
+            for provider in (self.text, self.image, self.tts)
         )
+
+    @property
+    def has_rule_based_vision(self) -> bool:
+        """True when inspection is heuristic rather than a vision model."""
+        return self.vision.name.startswith("offline")
 
     def describe(self) -> dict[str, Any]:
         return {

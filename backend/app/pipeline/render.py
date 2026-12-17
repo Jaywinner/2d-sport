@@ -27,6 +27,9 @@ from .narration import narration_map
 
 SCENE_PADDING_SECONDS = 0.9
 MIN_SCENE_SECONDS = 2.5
+# Bumped when the plan's shape or timing rules change, so a cached plan from an
+# older build is rebuilt instead of silently reused.
+PLAN_VERSION = 2
 
 
 class RenderError(RuntimeError):
@@ -79,10 +82,13 @@ def build_render_plan(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str,
         audio_duration = float(segment.get("duration_sec") or 0)
         planned = float(scene.duration_sec)
         # Narration drives the cut: a scene lasts as long as its line plus a beat
-        # of breathing room. The storyboard estimate is only a floor, so a short
-        # line cannot produce a scene that sits in silence.
+        # of breathing room. The storyboard estimate can only stretch a scene a
+        # little, because a generous estimate from a model that misreads the
+        # target length would otherwise leave most of the scene in silence — and
+        # video QA rightly fails an episode whose narration covers a third of it.
+        stretch = min(planned, audio_duration * 1.8)
         duration = round(
-            max(MIN_SCENE_SECONDS, audio_duration + SCENE_PADDING_SECONDS, planned * 0.5), 2
+            max(MIN_SCENE_SECONDS, audio_duration + SCENE_PADDING_SECONDS, stretch), 2
         )
         scenes.append(
             {
@@ -103,6 +109,7 @@ def build_render_plan(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str,
             }
         )
     return {
+        "version": PLAN_VERSION,
         "scenes": scenes,
         "total_sec": round(sum(scene["duration_sec"] for scene in scenes), 2),
     }

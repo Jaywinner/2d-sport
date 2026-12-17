@@ -160,6 +160,9 @@ def generate_scene_illustration(ctx: StageContext, scene: dict[str, Any]) -> dic
             scene_meta={
                 "scene_id": scene_id,
                 "attempt": attempt,
+                # The reply cache keys on this, so without the round a retry after a
+                # fix returns the very image that was rejected.
+                "round": ctx.correction_round,
                 "visual": scene.get("visual_description", ""),
                 "motif": scene.get("background"),
             },
