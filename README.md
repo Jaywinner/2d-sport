@@ -11,15 +11,30 @@ it works from an Android browser while the worker keeps producing episodes with
 no laptop involved.
 
 > **What is real today.** The pipeline, storage adapters, retention, QA gates,
-> dashboard, worker and render engine are implemented and tested end to end.
-> The Gemini adapters are written against the published REST API but were never
-> run against a live key in this repository, because no key was available. Set
-> `PROVIDER_MODE=gemini` and `GEMINI_API_KEY` to use them, and expect to spend
-> time verifying model names and quotas. With `PROVIDER_MODE=offline` (the
-> default) every stage runs against deterministic local providers and the UI
-> labels the result as a dry run.
+> dashboard, worker and render engine are implemented and tested end to end. The
+> Gemini adapters have been run against a live key: research, script, storyboard,
+> vision inspection and narration all returned usable results, and one illustration
+> was approved at 96/100. What has *not* happened yet is a single episode with real
+> artwork and real Gemini narration in the same run — the free allowances ran out
+> first. Free tiers are small and metered per day; see
+> [docs/QUOTA_BUDGET.md](docs/QUOTA_BUDGET.md) for the measured limits, the cost of
+> one episode, and how the studio stops before the cap and resumes after it. With
+> `PROVIDER_MODE=offline` (the default) every stage runs against deterministic local
+> providers and the UI labels the result as a dry run.
 
 ---
+
+### Staying inside free quotas
+
+Free tiers are metered per day: about twenty text or vision requests, ten
+narration requests, and a Workers AI allowance that one episode with retries can
+reach. The studio therefore counts every metered call before sending it
+(`app/quota.py`). When a cap is hit, the episode is parked until the counter resets
+and continues by itself; the reply cache (`app/providers/budgeted.py`) means the
+resumed run does not pay again for research, artwork or narration it already has.
+Caps are set with `QUOTA_TEXT_PER_DAY`, `QUOTA_VISION_PER_DAY`,
+`QUOTA_IMAGE_PER_DAY` and `QUOTA_TTS_PER_DAY`, and today's spend is shown under
+Storage & system. See [docs/QUOTA_BUDGET.md](docs/QUOTA_BUDGET.md).
 
 ## 1. What it does
 

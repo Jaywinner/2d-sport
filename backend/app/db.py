@@ -223,6 +223,29 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+
+-- Every metered AI call, so a daily budget is enforced before the vendor refuses.
+CREATE TABLE IF NOT EXISTS ai_spend (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    day TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    provider TEXT,
+    model TEXT,
+    episode_id TEXT,
+    units INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_spend_day ON ai_spend(day, kind);
+
+-- Content-addressed replies: the same prompt never costs a second request.
+CREATE TABLE IF NOT EXISTS ai_cache (
+    key TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    provider TEXT,
+    model TEXT,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_jobs_episode ON jobs(episode_id);
 CREATE INDEX IF NOT EXISTS idx_job_events_episode ON job_events(episode_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_illustrations_episode ON illustrations(episode_id, scene_id);
@@ -259,6 +282,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
     """Add columns that older databases are missing. Safe to run every boot."""
     added = {
         "illustrations": {"correction_round": "INTEGER NOT NULL DEFAULT 0"},
+        # A job that paused on a quota waits here until the allowance resets.
+        "jobs": {"run_after": "TEXT"},
     }
     for table, columns in added.items():
         existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}

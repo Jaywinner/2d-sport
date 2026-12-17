@@ -122,6 +122,12 @@ jobs:
           GEMINI_TEXT_MODEL: ${{ inputs.text_model }}
           GEMINI_VISION_MODEL: ${{ inputs.vision_model }}
           GEMINI_TTS_MODEL: ${{ inputs.tts_model }}
+          # A one-shot run has no worker to resume it, so the caps only bound how
+          # much a single run may spend before it stops cleanly.
+          QUOTA_TEXT_PER_DAY: "20"
+          QUOTA_VISION_PER_DAY: "24"
+          QUOTA_IMAGE_PER_DAY: "16"
+          QUOTA_TTS_PER_DAY: "3"
           TEXT_PROVIDER: ${{ inputs.text_provider }}
           VISION_PROVIDER: ${{ inputs.vision_provider }}
           IMAGE_PROVIDER: ${{ inputs.image_provider }}

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..providers.base import ProviderBundle
+from ..providers.budgeted import budgeted_bundle
 from ..security import iso
 from ..settings import Settings
 
@@ -35,6 +36,13 @@ class StageContext:
     # Incremented by the orchestrator when video QA sends scenes back for
     # correction, so a correction round gets its own image attempt budget.
     correction_round: int = 0
+
+    def __post_init__(self) -> None:
+        # Every metered call goes through the ledger and the reply cache, so a
+        # resumed episode does not pay twice for work it already has.
+        self.providers = budgeted_bundle(
+            self.conn, self.providers, self.settings.ai_caps(), episode_id=self.episode_id
+        )
 
     # -- episode helpers -------------------------------------------------------
     def episode(self) -> dict[str, Any]:

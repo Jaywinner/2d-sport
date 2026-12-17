@@ -286,3 +286,56 @@ asset bundle produced, and manual deletion of a previous episode freed 30 object
 the same run has not happened yet: the two quotas ran out on the same afternoon.
 The produce workflow now runs daily at 09:00 UTC, which is the first unattended
 attempt with fresh quota.
+
+## Phase 15 (continued) — the daily budget
+
+**The problem, stated plainly.** Six live attempts in one afternoon spent every
+allowance. Each attempt paid for research, script and storyboard again; each
+retry paid for another image and another inspection. Nothing in the studio knew
+it was spending.
+
+**Implemented.**
+
+- `app/quota.py` — `Ledger` counts metered calls per UTC day in `ai_spend` and
+  `check()` raises `BudgetExhausted` *before* the request is sent. The error
+  carries `resume_at`, the next UTC midnight plus a five-minute grace period.
+- `app/providers/budgeted.py` — a wrapper around all four providers that serves
+  identical requests from `ai_cache` (digest of provider, model, prompt, schema,
+  and for media the bytes themselves) and meters the ones that reach the vendor.
+  Cached images and audio are written to object storage under the episode, so
+  SQLite stays a metadata database and cache objects expire with the episode.
+- `jobs.defer_job` + `run_after` — a job parked on a budget is invisible to
+  `claim_next_job` until its resume time. The worker sets the episode back to
+  `QUEUED` with "Paused until …", so the dashboard shows a wait, not a failure.
+- `GET /api/admin/quota` and a "Daily AI budget" card on Storage & system showing
+  spend per capability, the cap, and the reset time.
+- Caps: `QUOTA_TEXT_PER_DAY=20`, `QUOTA_VISION_PER_DAY=24`,
+  `QUOTA_IMAGE_PER_DAY=16`, `QUOTA_TTS_PER_DAY=3`; `0` disables one.
+
+**Tested live, on purpose.** A 45-second offline episode was run with
+`QUOTA_IMAGE_PER_DAY=4` so the cap would bite mid-illustrations:
+
+1. The run stopped at `image 4/4` and `vision 4/4` — the fifth image was refused
+   locally, never sent. Job `a4a64ca69b12` became `QUEUED` with
+   `run_after=2026-12-18T00:05:00Z`, episode `9f3f294b2619` showed "Paused until
+   2026-12-18 00:05 UTC: Daily image budget spent (4/4)".
+2. Clearing `run_after` while the cap stayed at 4 proved the refusal is
+   deterministic: the worker re-claimed the job, was refused again, and re-deferred
+   it without spending a call.
+3. Raising the cap and clearing `run_after` finished the episode:
+   **AWAITING_APPROVAL**, 54.55 s, 1920×1080, 30 fps, 12.6 MB. Spend went from
+   text 3 / vision 4 / image 4 / tts 0 to text **3** / vision 11 / image 10 /
+   tts 1 — the three text stages and four finished illustrations were replayed
+   from cache, so the resume paid only for the six new images, their inspections
+   and the narration.
+
+**Tests.** `backend/tests/test_quota_budget.py` (6 new): identical requests hit
+the cache once; a different prompt is a different request; cached media never
+lands in SQLite; a spent budget is refused before the provider is called; a cap of
+zero disables the guard; a deferred job is not claimed until its resume time.
+Full suite 98 passed, 1 skipped. `tsc --noEmit` clean.
+
+**Known limitation.** The GitHub Actions run cannot resume — empty database, no
+worker, so a quota stop there is a failed run. The workflow therefore stays a
+once-a-day 09:00 UTC job and the caps only bound what one run may spend. Recorded
+in `docs/QUOTA_BUDGET.md`.

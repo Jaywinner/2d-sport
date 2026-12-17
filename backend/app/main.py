@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import assets, jobs, retention
+from . import assets, jobs, quota, retention
 from .db import connect, init_db
 from .providers import provider_status
 from .providers.base import ProviderError, ProviderUnavailable
@@ -764,6 +764,31 @@ def storage_detail(user: dict[str, Any] = Depends(require_auth)) -> dict[str, An
             ).fetchall()
         ]
     return {"usage": usage, "objects": objects}
+
+
+@app.get("/api/admin/quota")
+def quota_detail(user: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
+    """Today's AI spend against the studio's own caps, and when they reset."""
+    settings = get_settings()
+    with connect() as conn:
+        ledger = quota.Ledger(conn, settings.ai_caps())
+        usage = [
+            {"kind": item.kind, "spent": item.spent, "cap": item.cap, "remaining": item.remaining}
+            for item in ledger.usage()
+        ]
+        recent = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT day, kind, provider, model, units, episode_id, created_at "
+                "FROM ai_spend ORDER BY id DESC LIMIT 60"
+            ).fetchall()
+        ]
+    return {
+        "day": quota.Ledger.day(),
+        "usage": usage,
+        "reset_at": iso(quota.next_reset()),
+        "recent": recent,
+    }
 
 
 # ------------------------------------------------------------------------- media

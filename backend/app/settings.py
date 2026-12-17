@@ -213,6 +213,16 @@ class Settings:
         default_factory=lambda: _env_bool("ALLOW_MANUAL_IMAGE_OVERRIDE", True)
     )
 
+    # --- daily AI budget ------------------------------------------------------
+    # Free tiers are metered per day. A call that would break the cap is refused
+    # locally and the job waits for the reset, so an episode finishes over two days
+    # instead of dying halfway with the allowance spent. 0 means "no local cap" and
+    # leaves the vendor's own limit as the only guard.
+    quota_text_per_day: int = field(default_factory=lambda: _env_int("QUOTA_TEXT_PER_DAY", 20))
+    quota_vision_per_day: int = field(default_factory=lambda: _env_int("QUOTA_VISION_PER_DAY", 24))
+    quota_image_per_day: int = field(default_factory=lambda: _env_int("QUOTA_IMAGE_PER_DAY", 16))
+    quota_tts_per_day: int = field(default_factory=lambda: _env_int("QUOTA_TTS_PER_DAY", 3))
+
     # --- render ---------------------------------------------------------------
     remotion_dir: Path = field(
         default_factory=lambda: Path(_env("REMOTION_DIR", str(BASE_DIR.parent / "remotion")) or "")
@@ -235,6 +245,14 @@ class Settings:
     )
     job_lease_seconds: int = field(default_factory=lambda: _env_int("JOB_LEASE_SECONDS", 600))
     job_max_attempts: int = field(default_factory=lambda: _env_int("JOB_MAX_ATTEMPTS", 2))
+
+    def ai_caps(self) -> dict[str, int]:
+        return {
+            "text": self.quota_text_per_day,
+            "vision": self.quota_vision_per_day,
+            "image": self.quota_image_per_day,
+            "tts": self.quota_tts_per_day,
+        }
 
     # --- narration ------------------------------------------------------------
     # Gemini TTS allows ten requests a day on the free tier, so narration is

@@ -92,7 +92,9 @@ def claim_next_job(conn: sqlite3.Connection) -> dict[str, Any] | None:
     conn.execute("BEGIN IMMEDIATE")
     try:
         row = conn.execute(
-            "SELECT * FROM jobs WHERE status='QUEUED' ORDER BY created_at LIMIT 1"
+            "SELECT * FROM jobs WHERE status='QUEUED' "
+            "AND (run_after IS NULL OR run_after <= ?) ORDER BY created_at LIMIT 1",
+            (iso(now),),
         ).fetchone()
         if row is None:
             conn.execute("COMMIT")
@@ -123,6 +125,17 @@ def requeue_job(conn: sqlite3.Connection, job_id: str, error: str) -> None:
     conn.execute(
         "UPDATE jobs SET status='QUEUED', error=?, lease_until=NULL, updated_at=? WHERE id=?",
         (error[:2000], iso(), job_id),
+    )
+
+
+def defer_job(
+    conn: sqlite3.Connection, job_id: str, resume_at: str, error: str
+) -> None:
+    """Park a job until a daily allowance resets, keeping its progress."""
+    conn.execute(
+        "UPDATE jobs SET status='QUEUED', run_after=?, error=?, lease_until=NULL, updated_at=? "
+        "WHERE id=?",
+        (resume_at, error[:2000], iso(), job_id),
     )
 
 

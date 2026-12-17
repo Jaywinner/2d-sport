@@ -60,24 +60,33 @@ type Config = {
   youtube: {configured: boolean; default_privacy: string};
 };
 
+type QuotaDetail = {
+  day: string;
+  usage: {kind: string; spent: number; cap: number; remaining: number}[];
+  reset_at: string;
+};
+
 export default function AdminPage() {
   const [cleanup, setCleanup] = useState<CleanupStatus | null>(null);
   const [storage, setStorage] = useState<StorageDetail | null>(null);
   const [config, setConfig] = useState<Config | null>(null);
+  const [quota, setQuota] = useState<QuotaDetail | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [cleanupData, storageData, configData] = await Promise.all([
+      const [cleanupData, storageData, configData, quotaData] = await Promise.all([
         api<CleanupStatus>('/admin/cleanup'),
         api<StorageDetail>('/admin/storage'),
         api<Config>('/config'),
+        api<QuotaDetail>('/admin/quota'),
       ]);
       setCleanup(cleanupData);
       setStorage(storageData);
       setConfig(configData);
+      setQuota(quotaData);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load system data');
@@ -127,6 +136,35 @@ export default function AdminPage() {
       {config?.warnings?.map((warning) => (
         <Banner key={warning} tone="warn" title="Configuration warning">{warning}</Banner>
       ))}
+
+      <Card title="Daily AI budget">
+        <p className="text-xs text-navy/60">
+          Every metered call is counted here before it is sent. When a cap is reached the
+          episode waits for the reset instead of failing, and the reply cache means the
+          resumed run does not pay again for scenes it already has.
+        </p>
+        <ul className="mt-3 text-xs text-navy/70">
+          {(quota?.usage ?? []).map((row) => (
+            <li key={row.kind} className="border-b border-navy/5 py-1.5">
+              <div className="flex justify-between">
+                <span className="uppercase tracking-[0.1em] text-[0.65rem]">{row.kind}</span>
+                <span>
+                  {row.spent} / {row.cap || '∞'} used · {row.cap ? `${row.remaining} left` : 'uncapped'}
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 bg-navy/10">
+                <div
+                  className="h-full bg-amber"
+                  style={{width: `${row.cap ? Math.min(100, (row.spent / row.cap) * 100) : 0}%`}}
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+        <p className="text-xs text-navy/50 mt-2">
+          {quota ? `Counters reset ${new Date(quota.reset_at).toLocaleString()}.` : ''}
+        </p>
+      </Card>
 
       <div className="grid lg:grid-cols-2 gap-4">
         <Card title="Temporary media workspace">

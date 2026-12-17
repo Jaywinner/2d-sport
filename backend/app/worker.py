@@ -52,6 +52,29 @@ def process_job(job: dict[str, Any]) -> None:
             )
             log.warning("Job %s blocked: %s", job["id"], exc)
         except ProviderUnavailable as exc:
+            resume_at = getattr(exc, "resume_at", None)
+            if exc.reason == "budget" and resume_at is not None:
+                # The studio spent its own daily allowance, so the work is not
+                # broken — it is early. Park the job until the counter resets; the
+                # reply cache means the resumed run does not pay for finished scenes.
+                jobs.defer_job(conn, job["id"], iso(resume_at), str(exc))
+                conn.execute(
+                    "UPDATE episodes SET status='QUEUED', error=?, stage_detail=?, updated_at=? "
+                    "WHERE id=?",
+                    (
+                        str(exc)[:2000],
+                        f"Paused until {resume_at.strftime('%Y-%m-%d %H:%M UTC')}: {exc}",
+                        iso(),
+                        job["episode_id"],
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO job_events(job_id, episode_id, level, message, created_at) "
+                    "VALUES(?,?,?,?,?)",
+                    (job["id"], job["episode_id"], "warn", f"Deferred: {exc}", iso()),
+                )
+                log.warning("Job %s deferred until %s: %s", job["id"], resume_at, exc)
+                return
             jobs.finish_job(conn, job["id"], "BLOCKED", str(exc))
             conn.execute(
                 "UPDATE episodes SET status='BLOCKED', error=?, stage_detail=?, updated_at=? WHERE id=?",
