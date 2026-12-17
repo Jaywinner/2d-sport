@@ -258,7 +258,13 @@ Be specific in feedback: what is wrong and what to change in the next attempt.
 
 
 def video_inspection_prompt(
-    scene_notes: str, *, frame_count: int | None = None, columns: int = 3
+    scene_notes: str,
+    *,
+    frame_count: int | None = None,
+    columns: int = 3,
+    sheet_index: int = 1,
+    sheet_total: int = 1,
+    scene_total: int | None = None,
 ) -> str:
     grid = ""
     if frame_count:
@@ -267,6 +273,17 @@ def video_inspection_prompt(
             f"\nThis contact sheet holds exactly {frame_count} frame(s) in a {columns}x{rows} grid, "
             "filled left to right, top to bottom. Any cell after the last frame is unused "
             "padding and must not be reported as a blank frame.\n"
+        )
+    if sheet_total > 1:
+        grid += (
+            f"\nThis is contact sheet {sheet_index} of {sheet_total}. Judge only the scenes listed "
+            "below; scenes on the other sheets are inspected there. Never report a scene from "
+            "another sheet as missing.\n"
+        )
+    if scene_total and frame_count and frame_count < scene_total and sheet_total == 1:
+        grid += (
+            f"\nThe episode has {scene_total} scenes and this sheet samples {frame_count} of them. "
+            "A scene that is not sampled here is not missing.\n"
         )
     return f"""You are the final video quality inspector for an illustrated football documentary.
 

@@ -192,13 +192,28 @@ def _technical_checks(probe: dict[str, Any], expected_duration: float, settings)
     return checks
 
 
+MAX_SAMPLED_SCENES = 9
+
+
+def _sampled_scenes(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """At most nine scenes, always including the close.
+
+    The close is the scene a viewer judges the episode by, so it is never the one
+    dropped when a long episode is sampled down.
+    """
+    if len(scenes) <= MAX_SAMPLED_SCENES:
+        return list(scenes)
+    step = len(scenes) / MAX_SAMPLED_SCENES
+    sampled = [scenes[int(index * step)] for index in range(MAX_SAMPLED_SCENES - 1)]
+    sampled.append(scenes[-1])
+    return sampled
+
+
 def _extract_scene_frames(video: str, plan: dict[str, Any], workdir: str) -> list[dict[str, Any]]:
     scenes = plan.get("scenes", [])
     if not scenes:
         return []
-    max_samples = 9
-    step = max(1, len(scenes) // max_samples)
-    sampled = scenes[::step][:max_samples]
+    sampled = _sampled_scenes(scenes)
     frames: list[dict[str, Any]] = []
     cursor = 0.0
     for scene in scenes:
@@ -219,18 +234,28 @@ def _extract_scene_frames(video: str, plan: dict[str, Any], workdir: str) -> lis
 CONTACT_SHEET_COLUMNS = 3
 
 
-def _build_sheets(frames: list[dict[str, Any]], workdir: str) -> list[tuple[str, int]]:
-    """Contact sheets, each with the number of frames it actually contains."""
+def _build_sheets(
+    frames: list[dict[str, Any]], workdir: str
+) -> list[tuple[str, list[dict[str, Any]]]]:
+    """Contact sheets, each carrying the frames it actually holds.
+
+    A sheet of six frames plus a sheet of one made the inspector look for a scene
+    that was on the other sheet and fail the video for a missing close. One sheet
+    holds up to nine frames in a 3x3 grid, and the caller tells the inspector which
+    scenes are on the sheet it is looking at.
+    """
     if not frames:
         return []
-    sheets: list[tuple[str, int]] = []
-    batch_size = 6
+    sheets: list[tuple[str, list[dict[str, Any]]]] = []
+    batch_size = CONTACT_SHEET_COLUMNS * 3
     for index in range(0, len(frames), batch_size):
-        batch = [frame["path"] for frame in frames[index : index + batch_size]]
+        batch = frames[index : index + batch_size]
         target = str(Path(workdir) / f"sheet_{index // batch_size + 1}.png")
         try:
-            media.contact_sheet(batch, target, columns=CONTACT_SHEET_COLUMNS)
-            sheets.append((target, len(batch)))
+            media.contact_sheet(
+                [frame["path"] for frame in batch], target, columns=CONTACT_SHEET_COLUMNS
+            )
+            sheets.append((target, batch))
         except media.MediaError:
             continue
     return sheets
@@ -298,10 +323,10 @@ def _visual_inspection(
     from ..art import video_inspection_prompt
     from ..schemas import VIDEO_INSPECTION_SCHEMA
 
-    notes = "\n".join(
-        f"- {scene.scene_id}: {scene.title} — {scene.visual_description[:160]}"
+    notes_by_scene = {
+        scene.scene_id: f"- {scene.scene_id}: {scene.title} — {scene.visual_description[:160]}"
         for scene in storyboard.scenes
-    )
+    }
     checks: list[VideoCheck] = []
     issues: list[str] = []
     details: list[dict[str, Any]] = []
@@ -311,13 +336,22 @@ def _visual_inspection(
         return {"checks": checks, "issues": ["No frames could be extracted for visual inspection"], "detail": details}
 
     verdicts: list[str] = []
-    for index, (sheet, frame_count) in enumerate(sheets):
+    for index, (sheet, batch) in enumerate(sheets):
+        notes = "\n".join(
+            notes_by_scene.get(str(frame["scene_id"]), f"- {frame['scene_id']}")
+            for frame in batch
+        )
         try:
             raw = ctx.providers.vision.inspect_image(
                 Path(sheet).read_bytes(),
                 mime_type="image/png",
                 prompt=video_inspection_prompt(
-                    notes, frame_count=frame_count, columns=CONTACT_SHEET_COLUMNS
+                    notes,
+                    frame_count=len(batch),
+                    columns=CONTACT_SHEET_COLUMNS,
+                    sheet_index=index + 1,
+                    sheet_total=len(sheets),
+                    scene_total=len(storyboard.scenes),
                 ),
                 schema=VIDEO_INSPECTION_SCHEMA,
             )

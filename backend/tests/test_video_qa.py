@@ -67,3 +67,32 @@ def test_contact_sheet_holds_every_frame_it_is_given(tmp_path):
     media.contact_sheet(_frames(tmp_path, 5), str(sheet), columns=3)
     with Image.open(io.BytesIO(sheet.read_bytes())) as image:
         assert image.size == (3 * 640, 2 * 360)
+
+
+def test_seven_scenes_land_on_one_sheet_including_the_close(tmp_path):
+    """A 6-frame sheet plus a 1-frame sheet made the inspector report the close as
+    missing, because it was looking at the first sheet only. One sheet must hold the
+    whole episode up to nine scenes, and the last scene must never be dropped."""
+    from app.pipeline.video_qa import CONTACT_SHEET_COLUMNS, _build_sheets
+
+    frames = [
+        {"scene_id": f"S{index + 1:02d}", "path": path, "timestamp": float(index)}
+        for index, path in enumerate(_frames(tmp_path, 7))
+    ]
+    sheets = _build_sheets(frames, str(tmp_path))
+
+    assert len(sheets) == 1
+    _, batch = sheets[0]
+    assert [frame["scene_id"] for frame in batch][-1] == "S07"
+    assert len(batch) == 7
+    assert CONTACT_SHEET_COLUMNS == 3
+
+
+def test_the_sampling_never_drops_the_final_scene():
+    """Eleven scenes sample down to nine; the close survives the sampling."""
+    from app.pipeline.video_qa import _sampled_scenes
+
+    scenes = [{"scene_id": f"S{i:02d}", "duration_sec": 5.0} for i in range(1, 12)]
+    sampled = _sampled_scenes(scenes)
+    assert len(sampled) <= 9
+    assert sampled[-1]["scene_id"] == "S11"
