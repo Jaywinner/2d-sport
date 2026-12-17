@@ -196,7 +196,7 @@ def test_empty_reply_is_retried_with_a_larger_budget():
     assert client.bodies[1]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "minimal"}
 
 
-def test_persistent_empty_replies_stop_after_three_attempts():
+def test_persistent_empty_replies_stop_after_two_attempts():
     from app.providers.base import ProviderError
     from app.providers.gemini import GeminiTextProvider
 
@@ -204,7 +204,7 @@ def test_persistent_empty_replies_stop_after_three_attempts():
     client = _StubClient([empty, empty, empty, empty])
     with pytest.raises(ProviderError):
         GeminiTextProvider(client).generate_text("hi", max_output_tokens=64)
-    assert len(client.bodies) == 3
+    assert len(client.bodies) == 2
 
 
 def test_schema_filter_keeps_structure_and_drops_expensive_constraints():

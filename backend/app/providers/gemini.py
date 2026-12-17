@@ -126,7 +126,9 @@ class GeminiClient:
             "Content-Type": "application/json",
         }
 
-    def generate_content(self, model: str, body: dict[str, Any]) -> dict[str, Any]:
+    def generate_content(
+        self, model: str, body: dict[str, Any], *, read_timeout: float | None = None
+    ) -> dict[str, Any]:
         """POST once, retrying transport failures that are worth retrying.
 
         Long generations (a full research brief, a 16k-token storyboard) can exceed
@@ -135,8 +137,15 @@ class GeminiClient:
         """
         response = None
         for attempt in range(self.config.transport_attempts):
+            # A hung connect should fail in seconds, not sit on the read budget.
+            timeout = httpx.Timeout(
+                connect=min(15.0, float(self.config.request_timeout)),
+                read=float(read_timeout or self.config.request_timeout),
+                write=60.0,
+                pool=15.0,
+            )
             try:
-                with httpx.Client(timeout=self.config.request_timeout) as client:
+                with httpx.Client(timeout=timeout) as client:
                     response = client.post(
                         self.endpoint(model), headers=self._headers(), json=body
                     )
@@ -378,7 +387,9 @@ class GeminiTextProvider(TextProvider):
         """
         generation = body.setdefault("generationConfig", {})
         budget = int(generation.get("maxOutputTokens") or 0)
-        for step in range(3):
+        # Each attempt is a full provider call, so this is deliberately short: a
+        # second empty reply with a 4x budget is already generous.
+        for step in range(2):
             payload = self.client.generate_content(model, body)
             try:
                 result = parser(payload)
@@ -389,7 +400,7 @@ class GeminiTextProvider(TextProvider):
                 return result
             except ProviderError as exc:
                 truncated = "output budget" in str(exc) or "empty reply" in str(exc)
-                if not truncated or step == 2:
+                if not truncated or step == 1:
                     raise
                 budget = budget * 4 if budget else 4096
                 generation["maxOutputTokens"] = budget
@@ -523,7 +534,9 @@ class GeminiTTSProvider(TTSProvider):
             },
         }
         chosen_model = model or self.client.config.tts_model
-        payload = self.client.generate_content(chosen_model, body)
+        payload = self.client.generate_content(
+            chosen_model, body, read_timeout=min(180.0, float(self.client.config.request_timeout))
+        )
         for part in _parts(payload):
             inline = part.get("inlineData") or part.get("inline_data")
             if isinstance(inline, dict) and inline.get("data"):
