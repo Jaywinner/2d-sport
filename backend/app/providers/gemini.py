@@ -27,6 +27,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import random
 import time
 import wave
 from typing import Any
@@ -71,6 +72,12 @@ _SCHEMA_KEYWORDS = {
 _MAX_ENUM_VALUES = 24
 _MAX_ENUM_LENGTH = 40
 _MAX_DESCRIPTION = 160
+
+
+# Seconds to wait before retrying a call the provider did not refuse. A 503 from
+# Gemini is a demand spike that often clears inside a minute, so the schedule is
+# front-loaded and then patient rather than a tight loop.
+_BACKOFF = (3.0, 10.0, 25.0, 45.0)
 
 
 def _keep_enum(values: Any) -> bool:
@@ -159,16 +166,16 @@ class GeminiClient:
                         json=self._request_body(model, body),
                     )
                 # "This model is currently experiencing high demand" is a spike, not a
-                # bad request: wait it out here rather than requeueing the whole job,
-                # which would replay every earlier stage.
+                # bad request, and it can last minutes: wait it out here rather than
+                # requeueing the whole job, which would replay every earlier stage.
                 if response.status_code >= 500 and attempt + 1 < self.config.transport_attempts:
-                    time.sleep(3 * (attempt + 1))
+                    time.sleep(_BACKOFF[attempt % len(_BACKOFF)] + random.uniform(0, 2))
                     continue
                 break
             except (httpx.ReadTimeout, httpx.ConnectError, httpx.RemoteProtocolError) as exc:
                 if attempt + 1 >= self.config.transport_attempts:
                     raise ProviderError(f"Gemini request failed: {exc}") from exc
-                time.sleep(2 * (attempt + 1))
+                time.sleep(_BACKOFF[attempt % len(_BACKOFF)])
             except httpx.HTTPError as exc:
                 raise ProviderError(f"Gemini request failed: {exc}") from exc
         assert response is not None
