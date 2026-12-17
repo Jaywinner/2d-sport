@@ -65,8 +65,11 @@ _SCHEMA_KEYWORDS = {
     "required",
     "propertyOrdering",
 }
-_MAX_ENUM_VALUES = 6
-_MAX_ENUM_LENGTH = 24
+# A handful of short literals costs the model almost nothing; it is the combination
+# of long enums, numeric bounds and array limits that trips "too many states". The
+# script's nine section kinds must survive, or the model invents its own labels.
+_MAX_ENUM_VALUES = 24
+_MAX_ENUM_LENGTH = 40
 _MAX_DESCRIPTION = 160
 
 

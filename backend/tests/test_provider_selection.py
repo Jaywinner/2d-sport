@@ -247,12 +247,21 @@ def test_schema_filter_keeps_structure_and_drops_expensive_constraints():
     }
 
 
-def test_schema_filter_drops_long_enums():
-    """A long enum is one of the documented causes of "too many states"."""
+def test_schema_filter_keeps_short_enums_and_drops_long_ones():
+    """The script's nine section kinds must survive, or the model invents labels.
+
+    Dropping every enum above six values cost a live run: the model produced
+    "hook_and_context" and failed validation. Long literals and huge enum sets are
+    what Gemini objects to, not nine short words.
+    """
     from app.providers.gemini import sanitize_schema
 
-    long_enum = {"type": "string", "enum": ["a" * 40, "b" * 40]}
-    many_enum = {"type": "string", "enum": [f"v{i}" for i in range(12)]}
+    kinds = ["hook", "context", "question", "background", "explanation", "example",
+             "counterargument", "consequences", "conclusion"]
+    assert sanitize_schema({"type": "string", "enum": kinds})["enum"] == kinds
+
+    long_enum = {"type": "string", "enum": ["a" * 60, "b" * 60]}
+    many_enum = {"type": "string", "enum": [f"v{i}" for i in range(40)]}
     assert sanitize_schema(long_enum) == {"type": "string"}
     assert sanitize_schema(many_enum) == {"type": "string"}
 
