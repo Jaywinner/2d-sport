@@ -288,3 +288,26 @@ def test_unknown_capability_provider_is_reported():
 
     warnings = Settings(provider_mode="gemini", text_provider="openai").validate()
     assert any("TEXT_PROVIDER" in warning for warning in warnings)
+
+
+def test_request_body_drops_thinking_after_a_refusal():
+    """Gemini 3.8 rejects thinkingLevel MINIMAL; the client must adapt, not fail.
+
+    The family is not uniform, so a level accepted by one model can be a 400 on the
+    next. Once a model refuses the control, every later request to it omits it.
+    """
+    from app.providers.gemini import GeminiClient
+    from app.settings import GeminiConfig
+
+    client = GeminiClient(GeminiConfig(api_key="k"))
+    body = {
+        "contents": [{"parts": [{"text": "hi"}]}],
+        "generationConfig": {"maxOutputTokens": 64, "thinkingConfig": {"thinkingLevel": "minimal"}},
+    }
+    assert client._request_body("gemini-3.8-flash", body)["generationConfig"]["thinkingConfig"]
+
+    client._no_thinking.add("gemini-3.8-flash")
+    stripped = client._request_body("gemini-3.8-flash", body)
+    assert "thinkingConfig" not in stripped["generationConfig"]
+    assert stripped["generationConfig"]["maxOutputTokens"] == 64
+    assert body["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "minimal"}

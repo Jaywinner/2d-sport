@@ -106,6 +106,10 @@ def sanitize_schema(value: Any) -> Any:
 class GeminiClient:
     def __init__(self, config: GeminiConfig) -> None:
         self.config = config
+        # Thinking controls are not uniform across the Gemini 3 family: one model
+        # accepts MINIMAL, the next answers 400 for it. Remember the refusal instead
+        # of paying a failed request per stage.
+        self._no_thinking: set[str] = set()
 
     def endpoint(self, model: str, method: str = "generateContent") -> str:
         version = (
@@ -147,7 +151,9 @@ class GeminiClient:
             try:
                 with httpx.Client(timeout=timeout) as client:
                     response = client.post(
-                        self.endpoint(model), headers=self._headers(), json=body
+                        self.endpoint(model),
+                        headers=self._headers(),
+                        json=self._request_body(model, body),
                     )
                 break
             except (httpx.ReadTimeout, httpx.ConnectError, httpx.RemoteProtocolError) as exc:
@@ -167,6 +173,26 @@ class GeminiClient:
             return payload
 
         detail = _error_message(response)
+        if response.status_code == 400 and "thinking level" in detail.lower():
+            self._no_thinking.add(model)
+            with httpx.Client(
+                timeout=httpx.Timeout(
+                    connect=min(15.0, float(self.config.request_timeout)),
+                    read=float(read_timeout or self.config.request_timeout),
+                    write=60.0,
+                    pool=15.0,
+                )
+            ) as client:
+                response = client.post(
+                    self.endpoint(model),
+                    headers=self._headers(),
+                    json=self._request_body(model, body),
+                )
+            if response.status_code == 200:
+                payload = response.json()
+                self._raise_for_block(payload)
+                return payload
+            detail = _error_message(response)
         if response.status_code in {401, 403}:
             raise ProviderUnavailable(f"Gemini rejected the credentials: {detail}", reason="auth")
         if response.status_code == 404:
@@ -182,6 +208,13 @@ class GeminiClient:
         raise ProviderError(
             f"Gemini request rejected ({response.status_code}): {detail}", retryable=False
         )
+
+    def _request_body(self, model: str, body: dict[str, Any]) -> dict[str, Any]:
+        if model not in self._no_thinking:
+            return body
+        generation = dict(body.get("generationConfig") or {})
+        generation.pop("thinkingConfig", None)
+        return {**body, "generationConfig": generation}
 
     @staticmethod
     def _raise_for_block(payload: dict[str, Any]) -> None:
