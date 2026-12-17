@@ -51,6 +51,9 @@ anything: the summary prints every scene's score and the inspector's own words.
 5. **Provider errors are waited out, not retried into.** A retryable error defers
    the job 2, 4, 6 minutes; the reply cache resumes at the failed stage.
 6. **Retention starts when QA passes**, not when the topic is submitted.
+7. **The mix is mastered, and measured with `ebur128`, not `volumedetect`.** The
+   mux ends with `loudnorm=I=-16:TP=-1.5:LRA=11`; a delivered episode that leaves
+   -19..-13 LUFS or peaks above -0.5 dBTP is a bug, not a taste question.
 
 ## Working style that failed here
 

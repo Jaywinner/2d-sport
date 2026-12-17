@@ -587,3 +587,30 @@ days from the moment the render passed QA, not from submission.
   as long as the spike lasts.
 * The narrator is still Piper in offline mode; the Gemini TTS path needs a run while
   the quota is available.
+
+## Phase 9f: The mix, measured
+
+The narration sounded thin, and it was. Measured with `ebur128`, the delivered
+Gemini episode sat at **-24.6 LUFS** — roughly 10 dB below where a documentary
+voice belongs — and the narration stem alone carried a true peak of **+0.3 dBFS**,
+so it clipped on inter-sample peaks once AAC-encoded.
+
+The mux now ends both paths with `loudnorm=I=-16:TP=-1.5:LRA=11`. The same offline
+episode, re-rendered, delivers **-17.3 LUFS with a -1.1 dBTP peak**.
+
+`volumedetect`, which QA used before, reports a sample peak and a mean. Neither is
+the number a platform normalises against, so `media.measure_loudness()` now reports
+integrated loudness and true peak, and video QA carries `audio_loudness` and
+`audio_true_peak` checks: a file outside -19..-13 LUFS or above -0.5 dBTP produces
+a warning rather than a silent pass.
+
+`tests/test_video_qa.py::test_the_mastered_mix_is_loud_enough_and_does_not_clip`
+renders a real file and fails if the delivered audio leaves that window.
+
+### The quota pause, working as specified
+
+A later Gemini run hit the free-tier daily limit (HTTP 429) and the pipeline
+**paused**: status `BLOCKED`, the provider's own message recorded, no paid fallback
+selected, no partial episode presented as finished. That is the required behaviour
+under section 2, rule 5 — and it is worth recording that it fired for real rather
+than being assumed.
