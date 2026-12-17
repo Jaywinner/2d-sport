@@ -157,12 +157,21 @@ class StoryboardDoc(BaseModel):
 
 
 class ImageScore(BaseModel):
-    scene_accuracy: float = 0
-    composition: float = 0
-    character_consistency: float = 0
-    illustration_quality: float = 0
-    art_direction: float = 0
-    technical: float = 0
+    """Every criterion is a percentage, so a model cannot mix up the scales.
+
+    The earlier rubric asked for 25/20/15/15/15/10 points per criterion. Models
+    routinely answered on their own scale, and gave zero to criteria that did not
+    apply to the scene — a trophy room has no characters to keep consistent — which
+    scored good artwork at 22/100. Percentages plus explicit weights remove both
+    failure modes, and the weights are applied here rather than trusted from the reply.
+    """
+
+    scene_accuracy: float = Field(0, description="0-100 percent, weight 25")
+    composition: float = Field(0, description="0-100 percent, weight 20")
+    character_consistency: float = Field(0, description="0-100 percent, weight 15")
+    illustration_quality: float = Field(0, description="0-100 percent, weight 15")
+    art_direction: float = Field(0, description="0-100 percent, weight 15")
+    technical: float = Field(0, description="0-100 percent, weight 10")
     total: float = 0
 
 

@@ -64,12 +64,15 @@ def _normalise_inspection(raw: dict[str, Any], threshold: float) -> ImageInspect
     inspection = ImageInspection.model_validate(raw)
     score = inspection.score
     computed = round(
-        score.scene_accuracy
-        + score.composition
-        + score.character_consistency
-        + score.illustration_quality
-        + score.art_direction
-        + score.technical,
+        (
+            score.scene_accuracy * 25
+            + score.composition * 20
+            + score.character_consistency * 15
+            + score.illustration_quality * 15
+            + score.art_direction * 15
+            + score.technical * 10
+        )
+        / 100,
         2,
     )
     # Trust our own arithmetic over the model's: a model must not be able to pass

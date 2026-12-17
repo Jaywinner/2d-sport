@@ -27,18 +27,46 @@ def test_minor_text_marks_deduct_but_do_not_block():
     from app.pipeline.illustrations import _normalise_inspection
 
     base = {
-        "score": {"scene_accuracy": 24, "composition": 18, "character_consistency": 14,
-                  "illustration_quality": 13, "art_direction": 13, "technical": 9},
+        "score": {"scene_accuracy": 96, "composition": 90, "character_consistency": 93,
+                  "illustration_quality": 87, "art_direction": 87, "technical": 90},
         "critical_defects": [],
         "passed": True,
         "feedback": "good",
     }
     minor = _normalise_inspection({**base, "text_artifact_severity": "minor",
                                    "text_artifacts": "number 13 on the shirt"}, 90)
-    assert minor.score.total == 91
+    assert minor.score.total == 91.05
     assert minor.passed is True
 
     major = _normalise_inspection({**base, "text_artifact_severity": "major",
                                    "text_artifacts": "headline across the frame"}, 90)
     assert major.passed is False
     assert any("Major text artifact" in defect for defect in major.critical_defects)
+
+
+def test_weights_are_applied_by_the_studio_not_the_model():
+    """A criterion that does not apply scores 100, and the studio weighs the rest.
+
+    Scene accuracy carries 25 percent, so a perfect scene with mediocre polish still
+    clears the bar, while a model that reports its own total cannot talk its way in.
+    """
+    from app.pipeline.illustrations import _normalise_inspection
+
+    inspection = _normalise_inspection(
+        {
+            "score": {
+                "scene_accuracy": 100,
+                "composition": 90,
+                "character_consistency": 100,
+                "illustration_quality": 90,
+                "art_direction": 90,
+                "technical": 100,
+                "total": 12,
+            },
+            "critical_defects": [],
+            "passed": True,
+        },
+        90,
+    )
+    assert inspection.score.total == 95.0
+    assert inspection.passed is True

@@ -175,10 +175,13 @@ TACTICAL DIAGRAM REQUIRED: {'yes' if scene.get('tactical_diagram') else 'no'}
 ART DIRECTION:
 {art_direction or ART_DIRECTION}
 
-Score each criterion out of the stated maximum:
-scene_accuracy /25, composition /20, character_consistency /15,
-illustration_quality /15, art_direction /15, technical /10.
-total must equal the sum.
+Score every criterion as a percentage from 0 to 100. The studio applies these
+weights itself: scene_accuracy 25, composition 20, character_consistency 15,
+illustration_quality 15, art_direction 15, technical 10.
+
+Score a criterion at 100 when it does not apply to the scene: a trophy room has no
+characters to keep consistent, so character_consistency is 100, not 0. Do not
+average across criteria you cannot judge; judge the artwork that is there.
 
 Mark a critical defect (which forces rejection regardless of score) for: wrong
 subject, completely incorrect scene, severe anatomical defects, major character

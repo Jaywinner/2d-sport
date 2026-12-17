@@ -474,21 +474,32 @@ class OfflineVisionProvider(VisionProvider):
         if mean_luma < 8 or mean_luma > 250:
             notes.append("Exposure is at the edge of the usable range.")
 
+        # Percentages, matching the rubric the studio applies to every inspector.
         penalties = {
-            "scene_accuracy": 25 if "wrong_subject" in critical else (9 if defect != "none" else 24),
-            "composition": 14 if defect == "soft_focus" else 19,
-            "character_consistency": 12,
-            "illustration_quality": 8 if defect == "soft_focus" else 14,
-            "art_direction": 13,
-            "technical": 0 if "unusable_dimensions" in critical else (4 if defect == "watermark" else 10),
+            "scene_accuracy": 100 if "wrong_subject" in critical else (36 if defect != "none" else 96),
+            "composition": 70 if defect == "soft_focus" else 95,
+            "character_consistency": 90,
+            "illustration_quality": 53 if defect == "soft_focus" else 93,
+            "art_direction": 87,
+            "technical": 0 if "unusable_dimensions" in critical else (40 if defect == "watermark" else 100),
         }
-        total = sum(penalties.values())
         if defect == "watermark":
-            penalties["composition"] = 8
-            penalties["art_direction"] = 5
-            total = sum(penalties.values())
+            penalties["composition"] = 40
+            penalties["art_direction"] = 33
+        total = round(
+            (
+                penalties["scene_accuracy"] * 25
+                + penalties["composition"] * 20
+                + penalties["character_consistency"] * 15
+                + penalties["illustration_quality"] * 15
+                + penalties["art_direction"] * 15
+                + penalties["technical"] * 10
+            )
+            / 100,
+            2,
+        )
         if not critical and contrast >= 20 and distinct_tones >= 6:
-            total = min(100, total + 4)
+            total = min(100, round(total + 2, 2))
 
         passed = not critical and total >= 90
         if critical:
