@@ -156,3 +156,23 @@ def test_an_incomplete_rubric_is_re_asked_not_scored():
 
     with pytest.raises(ProviderError):
         _normalise_inspection({"score": {"scene_accuracy": 95}, "passed": True}, 90)
+
+
+def test_the_illustrator_and_the_writers_share_one_shot_list():
+    """The offline writer invented shots the illustrator cannot draw.
+
+    It asked for a dugout, a tunnel and a city skyline; the illustrator drew a board
+    or a pitch, and inspection rejected every one of those scenes as a wrong shot.
+    There is now one shot list, and both the writer and the illustrator read it.
+    """
+    from app.art import SHOTS
+    from app.vector_studio import _SCENES
+
+    assert set(_SCENES) == set(SHOTS)
+
+
+def test_a_chip_label_never_cuts_a_word_in_half():
+    from app.vector_studio import _fit
+
+    assert _fit("WHERE THE IDEA CAME FROM") == "WHERE THE IDEA CAME"
+    assert "FR" not in _fit("WHERE THE IDEA CAME FROM")

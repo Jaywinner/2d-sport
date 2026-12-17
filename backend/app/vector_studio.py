@@ -741,7 +741,23 @@ def _scene_labels(scene: dict[str, Any], defaults: tuple[str, str]) -> list[str]
             break
         if fallback not in labels:
             labels.append(fallback)
-    return [label.upper()[:22] for label in labels[:2]]
+    return [_fit(label) for label in labels[:2]]
+
+
+def _fit(text: str, limit: int = 22) -> str:
+    """Upper-case a chip label without cutting the last word in half.
+
+    "WHERE THE IDEA CAME FROM" truncated at 22 characters read as
+    "WHERE THE IDEA CAME FR", which inspection called a spelling error.
+    """
+    words = text.upper().split()
+    kept: list[str] = []
+    for word in words:
+        candidate = " ".join([*kept, word])
+        if len(candidate) > limit:
+            break
+        kept.append(word)
+    return " ".join(kept) if kept else text.upper()[:limit]
 
 
 def _scene_board(scene: dict[str, Any], rng: random.Random) -> Image.Image:

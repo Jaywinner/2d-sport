@@ -30,6 +30,7 @@ from typing import Any
 
 from PIL import Image, ImageStat
 
+from ..art import SHOTS
 from .base import (
     GeneratedAudio,
     GeneratedImage,
@@ -326,20 +327,13 @@ class OfflineTextProvider(TextProvider):
 
     def _storyboard_from_script(self, script: dict[str, Any]) -> dict[str, Any]:
         """One scene per script section, so narration and visuals stay in step."""
-        backgrounds = ["stadium", "pitch", "dugout", "city", "tunnel", "studio"]
+        backgrounds = list(SHOTS)
         animations = [
             "slow_push_in", "tactical_arrows", "pan_left", "label_reveal",
             "formation_build", "slow_zoom_out", "stat_counter", "timeline_wipe",
         ]
         characters = [[], ["Manager"], ["Midfielder", "Analyst"], ["Supporter"], ["Analyst"]]
-        visuals = [
-            ("Wide editorial view of a floodlit stadium at dusk, simplified stands, one team warming up.", "stadium"),
-            ("Illustrated pitch from above, both teams in shape, the ball circulating between the lines.", "pitch"),
-            ("Coach and analyst beside a tactics board in the dugout, reviewing a diagram.", "dugout"),
-            ("Supporters filling a terrace, scarves raised, the city skyline behind the stand.", "city"),
-            ("Player walking alone down the tunnel, floodlight spill across the floor.", "tunnel"),
-            ("Analyst at a desk with printed shape diagrams and a stopwatch.", "studio"),
-        ]
+        visuals = [(brief[0].upper() + brief[1:] + ".", name) for name, brief in SHOTS.items()]
         scenes: list[dict[str, Any]] = []
         for index, section in enumerate(script["sections"]):
             narration = str(section["narration"]).strip()

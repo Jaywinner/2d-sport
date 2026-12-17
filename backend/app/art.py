@@ -42,6 +42,26 @@ sponsor mark or flag of a real organisation. No photographic realism, no 3D
 renders, no gradient meshes, no drop shadows heavier than 12% opacity.
 """
 
+# The studio's whole visual vocabulary. A storyboard may name any of these and the
+# illustrator draws exactly this; anything else is a shot that does not exist, which
+# inspection rejects as a wrong shot. Keep this list and the illustrator's scene
+# table in step — tests/test_art.py enforces that.
+SHOTS: dict[str, str] = {
+    "touchline": "a manager in a long coat watching from the touchline, stand and floodlit pitch behind him",
+    "stadium": "a floodlit stadium bowl and a wide pitch seen from the touchline",
+    "crowd": "a packed stand, a draped banner over the front rail and flags",
+    "board": "a tactics board with magnets, movement arrows and label chips",
+    "pitch": "the whole pitch from above with both teams in formation",
+    "press": "a manager at a press-conference table with two microphones",
+    "trophy": "a trophy on a plinth with confetti falling",
+}
+
+
+def shot_brief(name: str) -> str:
+    """One sentence describing the shot the illustrator will draw."""
+    return SHOTS.get(str(name or "").strip().lower(), "")
+
+
 NEGATIVE_PROMPT = (
     "photograph, photorealistic, 3D render, text, letters, watermark, signature, logo, "
     "club crest, sponsor logo, extra limbs, extra fingers, deformed hands, distorted face, "
@@ -130,7 +150,9 @@ def build_illustration_prompt(
     """
     subject = _clip(scene.get("illustration_prompt") or scene.get("visual_description"), 420)
     setting = _clip(scene.get("background"), 60)
-    parts = [f"{subject}."]
+    brief = shot_brief(scene.get("background"))
+    parts = [f"{brief[0].upper() + brief[1:]}."] if brief else []
+    parts.append(f"{subject}.")
 
     beat = _clip(scene.get("visual_description"), 160)
     if beat and beat.lower() not in subject.lower():

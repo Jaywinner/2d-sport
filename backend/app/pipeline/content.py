@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ..art import ART_DIRECTION
+from ..art import ART_DIRECTION, SHOTS
 from ..providers.base import ProviderError
 from ..schemas import (
     RESEARCH_SCHEMA,
@@ -116,18 +116,11 @@ SHOT LIBRARY
 The studio's illustrator draws from a fixed library of shots, so every scene must be
 one of them. Set `background` to exactly one of these words and describe that shot:
 
-- touchline: a manager in a long coat watching from the touchline, stand behind him
-- stadium: a floodlit stadium bowl and a wide pitch, seen from the touchline
-- crowd: a packed stand, a draped banner over the front rail, flags
-- board: a tactical whiteboard with magnets, arrows and label chips — use only when
-  the scene explains shape, movement or build-up, and then also fill tactical_diagram
-- pitch: the whole pitch from above with both teams in formation
-- press: a manager at a press-conference table with two microphones
-- trophy: a trophy on a plinth with confetti falling
+""" + "\n".join(f"- {name}: {brief}" for name, brief in SHOTS.items()) + """
 
 Describe what the shot actually shows. Never ask for a face close-up, a facial
 expression, a player in mid-air, a specific branded shirt, or an object the library
-does not draw; a scene that cannot be drawn from this library will be rejected by
+does not draw; a scene that cannot be drawn from this library is rejected by
 inspection and the episode stops. When the narration makes a point the library
 cannot show, put the words on the diagram instead: use `board` and write the key
 term into on_screen_text.
