@@ -75,6 +75,10 @@ def _normalise_inspection(raw: dict[str, Any], threshold: float) -> ImageInspect
     # Trust our own arithmetic over the model's: a model must not be able to pass
     # an image by mislabelling its own subscores.
     inspection.score.total = computed
+    if inspection.text_artifact_severity == "major":
+        inspection.critical_defects.append(
+            "Major text artifact: " + (inspection.text_artifacts or "text over the composition")
+        )
     inspection.passed = bool(inspection.passed) and computed >= threshold and not inspection.critical_defects
     return inspection
 

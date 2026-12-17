@@ -96,7 +96,9 @@ STYLE_CLAUSE = (
     "Flat vector editorial illustration, bold simple shapes, thin clean outlines, "
     "restrained shadows, subtle paper texture. Palette: deep navy #1F3446, warm "
     "yellow #E1A94B, cream #F6F3E9, muted teal #6FA9B8, charcoal #2B2B2B, white. "
-    "No text, no lettering, no numbers, no logos, no watermarks, no photographs."
+    "Plain solid-colour shirts with no numbers or crests. Football pitches are "
+    "muted teal #6FA9B8, never grass green. No text, no lettering, no numbers, no "
+    "logos, no watermarks, no photographs."
 )
 
 
@@ -180,10 +182,19 @@ total must equal the sum.
 
 Mark a critical defect (which forces rejection regardless of score) for: wrong
 subject, completely incorrect scene, severe anatomical defects, major character
-inconsistency, unusable dimensions, watermarks, or unwanted text that damages the
-composition.
+inconsistency, unusable dimensions, watermarks, brand marks, or text that damages
+the composition — a headline or slogan over the subject, legible words that
+contradict the scene, a large text block covering important detail.
 
-Set passed=true only when total >= 90 and critical_defects is empty.
+Incidental marks are not critical defects: a small number on a shirt, a crest-sized
+smudge, faint gibberish on a chart or a screen in the background. Report them in
+text_artifacts and set text_artifact_severity to "minor" so the artwork is deducted
+for, not thrown away; use "major" only when the marks are large, legible and part of
+the composition, and "none" when the frame is clean. Reward what the scene asked
+for: a top-down tactical diagram is meant to be a diagram, not a photograph.
+
+Set passed=true only when total >= 90, critical_defects is empty, and
+text_artifact_severity is not "major".
 Be specific in feedback: what is wrong and what to change in the next attempt.
 """
 

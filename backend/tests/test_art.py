@@ -19,3 +19,26 @@ def test_illustration_prompt_leads_with_the_subject():
     assert prompt.startswith("three stylised football trophies")
     assert "no text" in prompt.lower()
     assert len(prompt) < 2048
+
+
+def test_minor_text_marks_deduct_but_do_not_block():
+    """Flux writes a shirt number or a scribble on a chart; that is not a reason to
+    discard otherwise correct artwork. A major text artifact still blocks."""
+    from app.pipeline.illustrations import _normalise_inspection
+
+    base = {
+        "score": {"scene_accuracy": 24, "composition": 18, "character_consistency": 14,
+                  "illustration_quality": 13, "art_direction": 13, "technical": 9},
+        "critical_defects": [],
+        "passed": True,
+        "feedback": "good",
+    }
+    minor = _normalise_inspection({**base, "text_artifact_severity": "minor",
+                                   "text_artifacts": "number 13 on the shirt"}, 90)
+    assert minor.score.total == 91
+    assert minor.passed is True
+
+    major = _normalise_inspection({**base, "text_artifact_severity": "major",
+                                   "text_artifacts": "headline across the frame"}, 90)
+    assert major.passed is False
+    assert any("Major text artifact" in defect for defect in major.critical_defects)

@@ -169,6 +169,10 @@ class ImageScore(BaseModel):
 class ImageInspection(BaseModel):
     score: ImageScore
     critical_defects: list[str] = Field(default_factory=list)
+    # Not every stray mark is fatal. A jersey number or a scribble on a chart is a
+    # deduction; a watermark or a headline over the subject's face is not.
+    text_artifacts: str = ""
+    text_artifact_severity: Literal["none", "minor", "major"] = "none"
     passed: bool = False
     feedback: str = ""
     summary: str = ""
