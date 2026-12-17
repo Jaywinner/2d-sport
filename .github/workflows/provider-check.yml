@@ -25,6 +25,14 @@ on:
         type: boolean
         required: false
         default: true
+      text_model:
+        description: Override GEMINI_TEXT_MODEL for this check
+        required: false
+        default: ""
+      vision_model:
+        description: Override GEMINI_VISION_MODEL for this check
+        required: false
+        default: ""
       list_models:
         description: Print every Gemini model this key can see, then stop
         type: boolean
@@ -52,6 +60,8 @@ jobs:
 
       - name: Verify providers
         env:
+          GEMINI_TEXT_MODEL: ${{ inputs.text_model }}
+          GEMINI_VISION_MODEL: ${{ inputs.vision_model }}
           PROVIDER_MODE: ${{ secrets.PROVIDER_MODE }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
