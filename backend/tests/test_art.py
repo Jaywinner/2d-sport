@@ -135,3 +135,24 @@ def test_the_prompt_does_not_forbid_what_the_illustrator_draws():
     assert "SHOT: board" in inspection
     assert "house style" in inspection
     assert "muted sage green" in inspection
+
+
+def test_an_incomplete_rubric_is_re_asked_not_scored():
+    """A reply with one criterion out of six used to score 95 * 0.25 = 23.75.
+
+    The other five criteria had pydantic defaults of zero, so a model that answered
+    only scene_accuracy blocked a perfectly good illustration. The rubric is now
+    required in the JSON schema and an incomplete reply raises instead of scoring.
+    """
+    import pytest
+
+    from app.pipeline.illustrations import _normalise_inspection
+    from app.providers.base import ProviderError
+    from app.schemas import IMAGE_INSPECTION_SCHEMA
+
+    required = IMAGE_INSPECTION_SCHEMA["properties"]["score"]["required"]
+    assert "scene_accuracy" in required and "technical" in required
+    assert "total" not in required
+
+    with pytest.raises(ProviderError):
+        _normalise_inspection({"score": {"scene_accuracy": 95}, "passed": True}, 90)

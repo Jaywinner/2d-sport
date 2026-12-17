@@ -60,7 +60,26 @@ def last_rejection_feedback(ctx: StageContext, scene_id: str) -> str | None:
     return row["feedback"] if row and row["feedback"] else None
 
 
+_CRITERIA = (
+    "scene_accuracy",
+    "composition",
+    "character_consistency",
+    "illustration_quality",
+    "art_direction",
+    "technical",
+)
+
+
 def _normalise_inspection(raw: dict[str, Any], threshold: float) -> ImageInspection:
+    # A reply that answers only some criteria would score a good illustration at
+    # 95 * 0.25 = 23.75 and block the scene, so an incomplete rubric is treated as a
+    # failed inspection and re-asked rather than believed.
+    scored = (raw or {}).get("score") or {}
+    missing = [name for name in _CRITERIA if name not in scored]
+    if missing:
+        raise ProviderError(
+            "Inspection reply omitted criteria: " + ", ".join(missing), retryable=True
+        )
     inspection = ImageInspection.model_validate(raw)
     score = inspection.score
     computed = round(

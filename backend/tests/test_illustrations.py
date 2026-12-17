@@ -95,11 +95,11 @@ def test_scene_is_blocked_after_max_attempts(db, episode_id, monkeypatch):
             return {
                 "score": {
                     "scene_accuracy": 5,
-                    "visual_composition": 5,
+                    "composition": 5,
                     "character_consistency": 5,
                     "illustration_quality": 5,
-                    "art_direction_consistency": 5,
-                    "technical_suitability": 5,
+                    "art_direction": 5,
+                    "technical": 5,
                 },
                 "critical_defects": ["wrong_subject"],
                 "feedback": "The scene does not show the requested subject.",

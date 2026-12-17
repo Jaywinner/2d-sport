@@ -235,4 +235,18 @@ RESEARCH_SCHEMA = json_schema(ResearchDoc, "Research")
 SCRIPT_SCHEMA = json_schema(ScriptDoc, "Script")
 STORYBOARD_SCHEMA = json_schema(StoryboardDoc, "Storyboard")
 IMAGE_INSPECTION_SCHEMA = json_schema(ImageInspection, "ImageInspection")
+
+
+def _require_every_criterion(schema: dict[str, Any]) -> dict[str, Any]:
+    """A criterion with a default is optional in the JSON schema, so a model may
+    answer only the one it feels sure about. The other five then default to zero and
+    a good illustration scores 95 * 0.25 = 23.75. Every criterion is required.
+    """
+    score = (schema.get("properties") or {}).get("score") or {}
+    criteria = [name for name in (score.get("properties") or {}) if name != "total"]
+    score["required"] = criteria
+    return schema
+
+
+_require_every_criterion(IMAGE_INSPECTION_SCHEMA)
 VIDEO_INSPECTION_SCHEMA = json_schema(VideoInspection, "VideoInspection")
