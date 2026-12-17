@@ -387,7 +387,9 @@ class Settings:
             ("VISION_PROVIDER", self.vision_provider),
             ("TTS_PROVIDER", self.tts_provider),
         ):
-            allowed = {"gemini", "offline"} | ({"cloudflare"} if name == "IMAGE_PROVIDER" else set())
+            allowed = {"gemini", "offline"} | (
+                {"cloudflare", "vector"} if name == "IMAGE_PROVIDER" else set()
+            )
             if value and value not in allowed:
                 warnings.append(
                     f"Unknown {name} {value!r}; expected one of {', '.join(sorted(allowed))}."

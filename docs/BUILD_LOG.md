@@ -463,3 +463,54 @@ about 13 words each, so a "60 second" request produces a 30 second test. The res
 brief cites plausible outlets rather than verified URLs. The drawn figures are simple
 flat characters, not portraits. Set `GEMINI_API_KEY` and the same pipeline uses
 Gemini for research, script, storyboard, narration and inspection with no code change.
+
+## Phase 13 — Illustration pass: the vector studio, redrawn
+
+The illustrator was rebuilt around depth rather than decoration. Every scene now
+composes in layers: gradient sky, floodlight bloom, a stand drawn row by row in
+perspective, a haze band, a pitch built in perspective, then the figures, then a
+blurred foreground. Flat vector art only looks expensive when it has depth.
+
+### What changed
+
+* `backend/app/vector_studio.py`
+  * `_person` rebuilt: hair-covered skull seen from behind, short neck, sloping
+    shoulders, long coat with its own sleeves and no floating hands, boots on the
+    ground, per-pose stances.
+  * `_crowd` rebuilt: rows recede with a perspective curve, row height grows with
+    distance, shoulders wider than heads, optional scarves, distance blur.
+  * `_pitch` now takes a vanishing point and near-field width, so the touchline and
+    stadium shots share one honest perspective model.
+  * `touchline`, `stadium`, `crowd`, `board`, `pitch`, `press`, `trophy` recomposed.
+  * `board` draws a true 105×68 pitch inside the board, two teams of numbered
+    magnets, a chalk-dashed pocket, two curved runs and a chalk underline.
+  * `pitch` draws the full pitch with half-space bands, numbered 4-3-3 against
+    4-4-2 and curved runs.
+  * `_scene_labels` ignores placeholder on-screen text ("TEAMS") and falls back to
+    the scene title, then to the diagram's own vocabulary.
+* `backend/app/settings.py` accepts `IMAGE_PROVIDER=vector`.
+* `docs/ART_DIRECTION.md` documents the new scene vocabulary and the rule that
+  people are drawn from behind or at a distance.
+
+### Why no faces
+
+A flat vector face reads as a mannequin at close range. The channel's idiom is the
+back of the head, the long coat, the diagram — posture and framing carry the story,
+and the art stays honest about being an illustration.
+
+### Tests performed
+
+* Rendered all seven scene kinds at 2048×1152 and inspected each PNG.
+* Ran the full pipeline offline (`PROVIDER_MODE=free`, `IMAGE_PROVIDER=vector`,
+  Piper narration): episode `b567972b7656` reached `AWAITING_APPROVAL` with
+  `PASS`, 34.4 s, 14.4 MB, five scenes.
+* Extracted frames at 2 s, 8 s, 15 s, 22 s, 29 s, 33 s and inspected them in
+  motion, including the lower third, scene counter and progress rule.
+* `pytest` green.
+
+### Known limitations
+
+* Faces are deliberately absent; a story that needs a portrait needs a different
+  provider.
+* The local text model produces clumsy titles; the Gemini path is used for
+  anything published.

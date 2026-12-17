@@ -60,7 +60,7 @@ on:
         required: false
         default: ""
       image_provider:
-        description: "Override illustrations: gemini, cloudflare or offline (empty follows the mode)"
+        description: "Override illustrations: gemini, cloudflare, vector or offline (empty follows the mode)"
         required: false
         default: ""
       tts_provider:

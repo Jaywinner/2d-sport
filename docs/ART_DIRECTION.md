@@ -122,16 +122,22 @@ so edges stay clean at 1920 × 1080:
 
 | Scene | What is drawn |
 |---|---|
-| `touchline` | A manager in a long coat on the touchline, stand and floodlights behind |
-| `crowd` | Banded rows of small figures with scarves, kept low-contrast so text reads |
-| `stadium` | Bowl, roof line, floodlight towers, pitch seen from the touchline |
-| `board` | Whiteboard on navy, pitch markings, magnets, arrows, label chips, marker hand |
-| `pitch` | Five vertical lanes, positional dots, curved run arrows |
-| `press` | Desk, microphones, manager from behind, sponsor wall |
-| `trophy` | Plinth, trophy, confetti, four figures in club colours |
+| `touchline` | A manager in a long coat seen from behind, stand, floodlights and a pitch running away to the goal |
+| `crowd` | Tiered stand as texture, a draped banner over the front rail and two flags |
+| `stadium` | Roof line, stand, floodlights and a wide pitch sweeping to the left of frame |
+| `board` | Cream whiteboard, true 105×68 markings, two teams of magnets, chalk pocket, arrows, label chips |
+| `pitch` | Full pitch from above, half-space bands, numbered 4-3-3 against 4-4-2, curved runs |
+| `press` | Sponsor wall, manager from behind at a table, two microphones |
+| `trophy` | Plinth, cup with handles, confetti, two blurred figures |
 
 Rules the illustrator follows: the palette never leaves the six brand colours, shadows
-are one flat tone, figures are built from the same body kit (head, neck shadow, torso,
-shorts, socks, boots) at consistent proportions, and no text is baked into the artwork —
-labels are drawn as chips by the illustrator only where a diagram needs them, and the
-rest of the typography belongs to Remotion.
+are one flat tone, figures are built from the same body kit (hair-covered head, neck,
+sloping shoulders, torso, shorts, socks, boots) at consistent proportions, and no text
+is baked into the artwork — labels are drawn as chips only where a diagram needs them,
+and the rest of the typography belongs to Remotion.
+
+People are drawn from behind or at a distance, never face on. A flat vector face is the
+one thing this idiom cannot fake: at close range a featureless oval reads as a mannequin,
+so the camera stays behind the shoulder and the storytelling is carried by posture,
+framing, depth and the diagram. Character consistency then follows from the body kit
+(proportions, coat, scarf, hair tone) rather than from a rendered likeness.
