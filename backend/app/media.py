@@ -138,6 +138,29 @@ class AudioStats:
     codec: str | None
 
 
+def measure_loudness(path: str) -> tuple[float | None, float | None]:
+    """Integrated loudness (LUFS) and true peak (dBTP), as a broadcaster measures them.
+
+    volumedetect gives a sample peak and a mean, neither of which is the number a
+    streaming platform normalises against; ebur128 is.
+    """
+    settings = get_settings()
+    result = _run(
+        [
+            settings.ffmpeg_binary, "-hide_banner", "-nostats", "-i", path,
+            "-af", "ebur128=peak=true", "-f", "null", "-",
+        ],
+        timeout=600,
+    )
+    text = result.stderr
+    loudness = re.findall(r"I:\s+(-?\d+\.\d+) LUFS", text)
+    peak = re.findall(r"Peak:\s+(-?\d+\.\d+) dBFS", text)
+    return (
+        float(loudness[-1]) if loudness else None,
+        float(peak[-1]) if peak else None,
+    )
+
+
 def analyse_audio(path: str) -> AudioStats:
     settings = get_settings()
     info = ffprobe_json(path)

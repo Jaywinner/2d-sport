@@ -278,6 +278,30 @@ def _audio_checks(
         checks.append(VideoCheck(name="audio_level", status="fail", detail="audio is effectively silent"))
     else:
         checks.append(VideoCheck(name="audio_level", status="pass", detail=f"mean {stats.mean_db} dB, peak {stats.peak_db} dB"))
+    # Broadcast-legal loudness: a platform normalises to about -14 LUFS, and an
+    # episode mastered far from it is either quiet or squashed.
+    try:
+        lufs, true_peak = media.measure_loudness(local)
+    except Exception:  # noqa: BLE001 - a missing measurement is not a failed episode
+        lufs, true_peak = None, None
+    if lufs is None:
+        checks.append(VideoCheck(name="audio_loudness", status="warn", detail="loudness could not be measured"))
+    elif lufs < -20 or lufs > -12:
+        checks.append(
+            VideoCheck(name="audio_loudness", status="warn",
+                       detail=f"{lufs} LUFS is outside the -19..-13 broadcast window")
+        )
+    else:
+        checks.append(
+            VideoCheck(name="audio_loudness", status="pass",
+                       detail=f"{lufs} LUFS, true peak {true_peak} dBTP")
+        )
+    if true_peak is not None and true_peak > -0.5:
+        checks.append(
+            VideoCheck(name="audio_true_peak", status="warn",
+                       detail=f"{true_peak} dBTP clips on inter-sample peaks")
+        )
+
     if stats.peak_db is not None and stats.peak_db > -0.1:
         checks.append(VideoCheck(name="audio_clipping", status="warn", detail=f"peak {stats.peak_db} dB"))
     else:
