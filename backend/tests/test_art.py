@@ -96,3 +96,11 @@ def test_scene_kind_draws_a_diagram_when_the_storyboard_asks_for_one():
     assert scene_kind({
         "visual_description": "A whiteboard diagram of the build-up with arrows",
     }) == "board"
+
+
+def test_a_storyboard_written_for_the_shot_library_names_its_shot():
+    """The illustrator has seven shots; a storyboard that names one gets that one."""
+    from app.vector_studio import scene_kind
+
+    assert scene_kind({"background": "crowd", "visual_description": "a manager watches"}) == "crowd"
+    assert scene_kind({"background": "board", "visual_description": "the build-up"}) == "board"

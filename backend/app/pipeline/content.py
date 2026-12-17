@@ -111,8 +111,31 @@ statistics; explain tactical terms the first time you use them; write for the ea
 no bullet points, no headings inside the narration, no stage directions."""
 
 
+SHOT_LIBRARY = """
+SHOT LIBRARY
+The studio's illustrator draws from a fixed library of shots, so every scene must be
+one of them. Set `background` to exactly one of these words and describe that shot:
+
+- touchline: a manager in a long coat watching from the touchline, stand behind him
+- stadium: a floodlit stadium bowl and a wide pitch, seen from the touchline
+- crowd: a packed stand, a draped banner over the front rail, flags
+- board: a tactical whiteboard with magnets, arrows and label chips — use only when
+  the scene explains shape, movement or build-up, and then also fill tactical_diagram
+- pitch: the whole pitch from above with both teams in formation
+- press: a manager at a press-conference table with two microphones
+- trophy: a trophy on a plinth with confetti falling
+
+Describe what the shot actually shows. Never ask for a face close-up, a facial
+expression, a player in mid-air, a specific branded shirt, or an object the library
+does not draw; a scene that cannot be drawn from this library will be rejected by
+inspection and the episode stops. When the narration makes a point the library
+cannot show, put the words on the diagram instead: use `board` and write the key
+term into on_screen_text.
+"""
+
+
 def _storyboard_prompt(
-    episode: dict[str, Any], script: ScriptDoc, target_scenes: int
+    episode: dict[str, Any], script: ScriptDoc, target_scenes: int, *, shot_library: bool = False
 ) -> str:
     return f"""Turn this narration script into an illustrated storyboard.
 
@@ -137,7 +160,7 @@ whenever formations or movement are explained; keep narration slices contiguous 
 summing to the whole script; no scene may contradict its narration.
 
 ART DIRECTION for illustration prompts:
-{ART_DIRECTION}"""
+{ART_DIRECTION}{SHOT_LIBRARY if shot_library else ''}"""
 
 
 def run_research(ctx: StageContext) -> ResearchDoc:
@@ -503,7 +526,12 @@ def run_storyboard(ctx: StageContext, script: ScriptDoc) -> StoryboardDoc:
         storyboard = _storyboard_from_sections(ctx, script)
     else:
         payload = ctx.providers.text.generate_json(
-            _storyboard_prompt(episode, script, target_scenes),
+            _storyboard_prompt(
+                episode,
+                script,
+                target_scenes,
+                shot_library=getattr(ctx.providers.image, "name", "") == "vector-studio",
+            ),
             schema=STORYBOARD_SCHEMA,
             system=STORYBOARD_SYSTEM,
             max_output_tokens=16384,

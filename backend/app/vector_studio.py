@@ -1077,6 +1077,11 @@ _SCENES = {
 
 def _kind(scene: dict[str, Any]) -> str:
     """Pick the composition from what the storyboard says the scene is about."""
+    # A storyboard written against the shot library names the shot outright, which
+    # beats any keyword guess.
+    named = str(scene.get("background") or "").strip().lower()
+    if named in _SCENES:
+        return named
     text = " ".join(
         str(scene.get(key) or "")
         for key in ("background", "visual_description", "title", "illustration_prompt",
