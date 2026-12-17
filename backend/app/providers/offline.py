@@ -462,9 +462,12 @@ class OfflineVisionProvider(VisionProvider):
             notes.append(
                 f"The illustration depicts '{rendered}' but the scene asked for '{requested}'."
             )
-        if width < 1280 or height < 720:
+        # Workers AI's flux models return 1024x1024 and cannot be asked for more, so
+        # the floor is a 1024 short side. The renderer composes onto 1920x1080; a
+        # smaller asset would visibly soften, a square one only needs a designed crop.
+        if min(width, height) < 1024:
             critical.append("unusable_dimensions")
-            notes.append(f"Image is {width}x{height}, below the 1280x720 minimum.")
+            notes.append(f"Image is {width}x{height}, below the 1024px short-side minimum.")
         if contrast < 12:
             critical.append("flat_or_blank")
             notes.append("Very low contrast: the frame is close to blank.")

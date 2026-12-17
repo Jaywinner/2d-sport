@@ -130,8 +130,13 @@ def run_research(ctx: StageContext) -> ResearchDoc:
     ctx.enter("RESEARCHING", "Gathering and structuring the research brief")
     prompt = _research_prompt(episode, target_scenes)
     try:
+        # The brief is the largest single object the pipeline asks for, and an
+        # implicit budget truncated it mid-JSON on the live model.
         payload = ctx.providers.text.generate_json(
-            prompt, schema=RESEARCH_SCHEMA, system=RESEARCH_SYSTEM
+            prompt,
+            schema=RESEARCH_SCHEMA,
+            system=RESEARCH_SYSTEM,
+            max_output_tokens=24576,
         )
     except ProviderError:
         raise
@@ -186,7 +191,7 @@ def run_script(ctx: StageContext, research: ResearchDoc) -> ScriptDoc:
         _script_prompt(episode, research, target_scenes),
         schema=SCRIPT_SCHEMA,
         system=SCRIPT_SYSTEM,
-        max_output_tokens=8192,
+        max_output_tokens=16384,
     )
     try:
         script = ScriptDoc.model_validate(payload)

@@ -252,12 +252,14 @@ def _parse_json(payload: dict[str, Any]) -> dict[str, Any]:
     text = extract_text(payload)
     candidates = payload.get("candidates") or []
     finish = candidates[0].get("finishReason") if candidates else None
-    if finish == "MAX_TOKENS" and not text:
+    if finish == "MAX_TOKENS":
+        # A truncated JSON object is unusable even when it starts with "{", so this
+        # is reported as a budget problem: the caller retries with more room.
         raise ProviderError(
-            "Gemini exhausted its output budget before answering "
+            "Gemini exhausted its output budget before finishing "
             "(thinking tokens count towards maxOutputTokens); raise the budget "
             "or lower GEMINI_THINKING_LEVEL",
-            retryable=False,
+            retryable=True,
         )
     if not text:
         raise ProviderError("Gemini returned an empty reply", retryable=True)
@@ -402,7 +404,9 @@ class GeminiTextProvider(TextProvider):
                 truncated = "output budget" in str(exc) or "empty reply" in str(exc)
                 if not truncated or step == 1:
                     raise
-                budget = budget * 4 if budget else 4096
+                # Capped: asking for more than the model allows is a 400, and 32k is
+                # enough for the largest schema the pipeline sends.
+                budget = min(budget * 4 if budget else 8192, 32768)
                 generation["maxOutputTokens"] = budget
                 generation["thinkingConfig"] = {"thinkingLevel": "minimal"}
 
