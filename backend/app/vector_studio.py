@@ -1046,15 +1046,23 @@ def _scene_trophy(scene: dict[str, Any], rng: random.Random) -> Image.Image:
 
 # ------------------------------------------------------------------------ render
 
-_KINDS = {
-    "board": ("board", "tactic", "diagram", "arrow", "whiteboard", "shape"),
-    "crowd": ("crowd", "support", "stand", "fan", "atmosphere"),
-    "stadium": ("stadium", "bowl", "floodlit", "arena", "ground"),
-    "press": ("press", "microphone", "interview", "conference", "desk"),
-    "trophy": ("trophy", "celebrat", "confetti", "lift", "winner"),
-    "pitch": ("pitch", "formation", "lane", "positional", "lineup", "players spread"),
-    "touchline": ("touchline", "manager", "coach", "dugout", "sideline"),
+# Narrative compositions. A scene that describes people doing something is never a
+# diagram, however many tactical words it borrows.
+_NARRATIVE_KINDS = {
+    "crowd": ("crowd", "support", "stand", "fan", "atmosphere", "banner", "scarf"),
+    "stadium": ("stadium", "bowl", "floodlit", "arena", "ground", "empty seat"),
+    "press": ("press", "microphone", "interview", "conference", "desk", "journalist"),
+    "trophy": ("trophy", "celebrat", "confetti", "lift", "winner", "medal"),
+    "touchline": ("touchline", "manager", "coach", "dugout", "sideline", "bench"),
 }
+
+# A diagram is drawn only when the storyboard asks for one, either with a diagram
+# spec or with the word itself. Otherwise a scene about a goalkeeper under pressure
+# would come back as a formation chart.
+_DIAGRAM_WORDS = ("diagram", "whiteboard", "chalkboard", "tactics board", "chalk")
+_BOARD_WORDS = ("whiteboard", "board", "chalk", "diagram", "zone", "pocket")
+_PITCH_WORDS = ("pitch", "formation", "lane", "positional", "lineup", "half-space",
+                "half space", "players spread")
 
 _SCENES = {
     "touchline": _scene_touchline,
@@ -1074,7 +1082,13 @@ def _kind(scene: dict[str, Any]) -> str:
         for key in ("background", "visual_description", "title", "illustration_prompt",
                     "on_screen_text", "animation")
     ).lower()
-    scores = {kind: sum(text.count(word) for word in words) for kind, words in _KINDS.items()}
+    wants_diagram = bool(scene.get("tactical_diagram")) or any(w in text for w in _DIAGRAM_WORDS)
+    if wants_diagram:
+        board = sum(text.count(w) for w in _BOARD_WORDS)
+        pitch = sum(text.count(w) for w in _PITCH_WORDS)
+        return "board" if board >= pitch else "pitch"
+
+    scores = {k: sum(text.count(w) for w in words) for k, words in _NARRATIVE_KINDS.items()}
     best = max(scores, key=lambda k: scores[k])
     return best if scores[best] > 0 else "touchline"
 

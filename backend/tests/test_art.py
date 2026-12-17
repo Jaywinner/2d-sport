@@ -70,3 +70,29 @@ def test_weights_are_applied_by_the_studio_not_the_model():
     )
     assert inspection.score.total == 95.0
     assert inspection.passed is True
+
+
+def test_scene_kind_never_turns_a_narrative_scene_into_a_diagram():
+    from app.vector_studio import scene_kind
+
+    narrative = {
+        "title": "Press",
+        "visual_description": (
+            "A goalkeeper controls a backpass inside the penalty box while an "
+            "opponent presses him; the shape of the team is stretched."
+        ),
+        "background": "penalty box",
+    }
+    assert scene_kind(narrative) in {"touchline", "stadium", "press", "crowd", "trophy"}
+
+
+def test_scene_kind_draws_a_diagram_when_the_storyboard_asks_for_one():
+    from app.vector_studio import scene_kind
+
+    assert scene_kind({
+        "visual_description": "A goalkeeper under pressure",
+        "tactical_diagram": {"labels": ["third man"], "arrows": []},
+    }) in {"board", "pitch"}
+    assert scene_kind({
+        "visual_description": "A whiteboard diagram of the build-up with arrows",
+    }) == "board"
