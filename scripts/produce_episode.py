@@ -105,8 +105,8 @@ def main() -> int:
         # Every attempt is kept so a rejected image and its replacement are both
         # visible; the summary reports the highest attempt per scene.
         images = conn.execute(
-            "SELECT scene_id, status, score, attempt, provider FROM illustrations"
-            " WHERE episode_id=? ORDER BY scene_id, attempt",
+            "SELECT scene_id, status, score, attempt, provider, critical_defects, feedback"
+            " FROM illustrations WHERE episode_id=? ORDER BY scene_id, attempt",
             (episode_id,),
         ).fetchall()
 
@@ -122,6 +122,13 @@ def main() -> int:
                 f"  {image['scene_id']:<6} attempt {image['attempt']} "
                 f"{image['status']:<10} score={image['score']} provider={image['provider']}"
             )
+            # The reason matters more than the number: it is what tells a reader
+            # whether the artwork or the inspector is at fault.
+            if image["status"] not in {"APPROVED", "MANUAL_APPROVED"}:
+                if image["critical_defects"] and image["critical_defects"] != "[]":
+                    print(f"         defects: {image['critical_defects'][:200]}")
+                if image["feedback"]:
+                    print(f"         why: {image['feedback'][:400]}")
 
     video_key = episode.get("video_key")
     if video_key:
