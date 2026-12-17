@@ -31,6 +31,26 @@ on:
         description: Extra instructions for the writer
         required: false
         default: ""
+      provider_mode:
+        description: "gemini or offline; empty uses the PROVIDER_MODE secret"
+        required: false
+        default: ""
+      text_provider:
+        description: "Override research/script/storyboard: gemini or offline (empty follows the mode)"
+        required: false
+        default: ""
+      vision_provider:
+        description: "Override image and video inspection: gemini or offline (empty follows the mode)"
+        required: false
+        default: ""
+      image_provider:
+        description: "Override illustrations: gemini, cloudflare or offline (empty follows the mode)"
+        required: false
+        default: ""
+      tts_provider:
+        description: "Override narration: gemini or offline (empty follows the mode)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -76,11 +96,17 @@ jobs:
 
       - name: Produce episode
         env:
-          PROVIDER_MODE: ${{ secrets.PROVIDER_MODE }}
+          # An input wins over the secret, so one workflow can run a live episode or
+          # a deliberately mixed one (real voice and art, simulated research) while a
+          # free-tier quota is spent.
+          PROVIDER_MODE: ${{ inputs.provider_mode || secrets.PROVIDER_MODE }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          IMAGE_PROVIDER: cloudflare
+          TEXT_PROVIDER: ${{ inputs.text_provider }}
+          VISION_PROVIDER: ${{ inputs.vision_provider }}
+          IMAGE_PROVIDER: ${{ inputs.image_provider }}
+          TTS_PROVIDER: ${{ inputs.tts_provider }}
           DATABASE_PATH: ${{ runner.temp }}/studio.db
           STORAGE_DIR: ${{ runner.temp }}/storage
           REMOTION_DIR: ${{ github.workspace }}/remotion
