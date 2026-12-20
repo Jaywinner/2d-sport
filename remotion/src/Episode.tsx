@@ -8,6 +8,7 @@ import {
   useVideoConfig,
 } from 'remotion';
 import {Scene, type SceneProps} from './Scene';
+import {GRAIN_URL, tokensFor} from './style';
 
 export type EpisodeProps = {
   episodeId: string;
@@ -26,9 +27,18 @@ export type EpisodeProps = {
     white: string;
   };
   scenes: SceneProps[];
+  style?: string;
 };
 
-export const Episode: React.FC<EpisodeProps> = ({title, brand, dryRun, palette, scenes}) => {
+export const Episode: React.FC<EpisodeProps> = ({
+  title,
+  brand,
+  dryRun,
+  palette,
+  scenes,
+  style,
+}) => {
+  const tokens = tokensFor(style);
   const frame = useCurrentFrame();
   const {durationInFrames, fps} = useVideoConfig();
   const total = scenes.reduce((sum, scene) => sum + scene.durationInFrames, 0);
@@ -36,7 +46,7 @@ export const Episode: React.FC<EpisodeProps> = ({title, brand, dryRun, palette, 
   const showChrome = frame > fps * 1.2;
 
   return (
-    <AbsoluteFill style={{backgroundColor: palette.navy}}>
+    <AbsoluteFill style={{backgroundColor: tokens.background}}>
       <Series>
         {scenes.map((scene, index) => (
           <Series.Sequence key={scene.sceneId} durationInFrames={scene.durationInFrames}>
@@ -46,6 +56,7 @@ export const Episode: React.FC<EpisodeProps> = ({title, brand, dryRun, palette, 
               index={index}
               total={scenes.length}
               brand={brand}
+              style={style}
             />
           </Series.Sequence>
         ))}
@@ -60,7 +71,7 @@ export const Episode: React.FC<EpisodeProps> = ({title, brand, dryRun, palette, 
             bottom: 0,
             height: 8,
             width: `${progress * 100}%`,
-            backgroundColor: palette.yellow,
+            backgroundColor: tokens.accent,
             opacity: showChrome ? 0.9 : 0,
           }}
         />
@@ -73,14 +84,14 @@ export const Episode: React.FC<EpisodeProps> = ({title, brand, dryRun, palette, 
             alignItems: 'center',
             gap: 14,
             opacity: showChrome ? 0.82 : 0,
-            fontFamily: 'Helvetica, Arial, sans-serif',
+            fontFamily: tokens.fontFamily,
             fontSize: 22,
             letterSpacing: 3,
             textTransform: 'uppercase',
-            color: palette.cream,
+            color: tokens.text,
           }}
         >
-          <div style={{width: 10, height: 10, backgroundColor: palette.yellow}} />
+          <div style={{width: 10, height: 10, backgroundColor: tokens.accent}} />
           {brand}
         </div>
         <div
@@ -89,10 +100,10 @@ export const Episode: React.FC<EpisodeProps> = ({title, brand, dryRun, palette, 
             left: 56,
             bottom: 34,
             opacity: showChrome ? 0.72 : 0,
-            fontFamily: 'Helvetica, Arial, sans-serif',
+            fontFamily: tokens.fontFamily,
             fontSize: 20,
             letterSpacing: 2,
-            color: palette.cream,
+            color: tokens.text,
             maxWidth: '55%',
             overflow: 'hidden',
             whiteSpace: 'nowrap',
@@ -109,9 +120,9 @@ export const Episode: React.FC<EpisodeProps> = ({title, brand, dryRun, palette, 
               top: 44,
               padding: '10px 18px',
               backgroundColor: 'rgba(43,43,43,0.78)',
-              border: `2px solid ${palette.yellow}`,
-              color: palette.cream,
-              fontFamily: 'Helvetica, Arial, sans-serif',
+              border: `2px solid ${tokens.accent}`,
+              color: tokens.text,
+              fontFamily: tokens.fontFamily,
               fontSize: 18,
               letterSpacing: 2,
               textTransform: 'uppercase',

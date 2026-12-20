@@ -189,6 +189,19 @@ def character_block(names: list[str]) -> str:
     return "\n".join(lines)
 
 
+# The ink plate: linework on paper with one accent, in the manner of an engraved
+# editorial print. Deliberately described in terms of drawing, not filtering: a
+# colour grade over flat shapes produces grey blobs, not hatching.
+INK_STYLE_CLAUSE = (
+    "Pen-and-ink editorial illustration: confident black linework, cross-hatching for "
+    "shadow, stippling for distance, white paper left uncovered for highlights. Printed "
+    "in two colours only, black ink on warm paper #ECE8DD with a single accent of red "
+    "#AC2420 used sparingly on one element. No gradients, no photographic shading, no "
+    "3D render. Figures are drawn, not filled: faces are suggested with a few lines. "
+    "Plain solid-colour shirts with no numbers or crests. No text, no lettering, no "
+    "numbers, no logos, no watermarks, no photographs."
+)
+
 STYLE_CLAUSE = (
     "Flat vector editorial illustration, bold simple shapes, thin clean outlines, "
     "restrained shadows, subtle paper texture. Palette: deep navy #1F3446, warm "
@@ -279,12 +292,17 @@ def _clip(value: Any, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def style_clause(style: str | None) -> str:
+    return INK_STYLE_CLAUSE if (style or "").strip().lower() == "ink" else STYLE_CLAUSE
+
+
 def build_illustration_prompt(
     scene: dict[str, Any],
     *,
     feedback: str | None = None,
     attempt: int = 1,
     reference_notes: str | None = None,
+    style: str | None = None,
 ) -> str:
     """Compose the image prompt for one scene, subject first.
 
@@ -338,7 +356,7 @@ def build_illustration_prompt(
             "navy overlay grid, empty label spaces and blank marker discs."
         )
 
-    parts.append(STYLE_CLAUSE)
+    parts.append(style_clause(style))
     parts.append(
         "Composition: wide cinematic frame, key subjects in the central horizontal band."
     )

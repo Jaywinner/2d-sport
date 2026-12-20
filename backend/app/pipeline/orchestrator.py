@@ -80,7 +80,9 @@ def run_episode_pipeline(conn: sqlite3.Connection, episode_id: str, job_id: str)
         if not approved_illustration(
             ctx,
             s.scene_id,
-            build_illustration_prompt(s.model_dump(), attempt=1),
+            build_illustration_prompt(
+                s.model_dump(), attempt=1, style=get_settings().art_style
+            ),
         )
     ]
     if missing:

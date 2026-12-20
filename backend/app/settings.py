@@ -317,6 +317,10 @@ class Settings:
         default_factory=lambda: float(_env("IMAGE_SCORE_THRESHOLD", "90"))
     )
     max_image_attempts: int = field(default_factory=lambda: _env_int("MAX_IMAGE_ATTEMPTS", 3))
+    # "editorial" is the flat vector house style; "ink" is the engraved two-colour
+    # plate. The choice reaches the illustrator's prompt and the renderer's type,
+    # so both halves of the look change together.
+    art_style: str = field(default_factory=lambda: _env("ART_STYLE", "editorial") or "editorial")
     max_video_corrections: int = field(default_factory=lambda: _env_int("MAX_VIDEO_CORRECTIONS", 3))
     allow_manual_image_override: bool = field(
         default_factory=lambda: _env_bool("ALLOW_MANUAL_IMAGE_OVERRIDE", True)

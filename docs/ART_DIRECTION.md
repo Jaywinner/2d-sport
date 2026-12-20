@@ -166,3 +166,25 @@ Two rules follow from this:
    the studio cannot license the mark anyway. Briefs are rewritten to the plain
    object that carries it, and an inspector that sees a crest rejects the image
    as a critical defect regardless of its score.
+
+## Ink plate (alternative art direction)
+
+Set `ART_STYLE=ink` to print the episodes as an engraved two-colour plate instead of
+the flat vector house style. It is the same pipeline; the style reaches both halves of
+the look, so they cannot drift apart.
+
+What changes:
+
+- **The illustrator's brief** swaps the flat-vector clause for linework: black ink,
+  cross-hatching for shadow, stippling for distance, uncovered paper for highlights,
+  one red accent (`#AC2420`) on a single element, on warm paper `#ECE8DD`.
+- **The vector illustrator** prints through `_ink_print`, reducing its drawing to
+  three tones on paper and taking the accent from whatever the scene used as its
+  emphasis colour.
+- **The renderer** swaps the tokens in `remotion/src/style.ts`: paper background, serif
+  type, red rule, paper grain and a print-style edge falloff instead of the navy scrim.
+
+The free illustrator path reaches the two-colour plate but not the line quality: a tone
+reduction of flat shapes gives grey shapes with an accent, not hatching. Linework at the
+reference standard needs an illustrator that draws lines, which is the image model's job,
+not the renderer's.

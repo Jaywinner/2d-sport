@@ -8,6 +8,7 @@ import {
   useVideoConfig,
 } from 'remotion';
 import {TacticalOverlay} from './TacticalOverlay';
+import {GRAIN_URL, tokensFor} from './style';
 
 export type SceneProps = {
   sceneId: string;
@@ -20,6 +21,7 @@ export type SceneProps = {
   onScreenText?: string | null;
   tacticalDiagram?: {type: string; labels: string[]} | null;
   narration: string;
+  style?: string;
 };
 
 type Palette = {
@@ -87,7 +89,9 @@ export const Scene: React.FC<SceneComponentProps> = ({
   index,
   total,
   brand,
+  style,
 }) => {
+  const tokens = tokensFor(style);
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const progress = Math.min(1, frame / Math.max(1, durationInFrames - 1));
@@ -107,7 +111,7 @@ export const Scene: React.FC<SceneComponentProps> = ({
   const isDiagramScene = Boolean(tacticalDiagram) || animation === 'tactical_arrows';
 
   return (
-    <AbsoluteFill style={{backgroundColor: palette.navy, opacity}}>
+    <AbsoluteFill style={{backgroundColor: tokens.background, opacity}}>
       <AbsoluteFill style={{overflow: 'hidden'}}>
         <Img
           src={imageUrl}
@@ -115,17 +119,21 @@ export const Scene: React.FC<SceneComponentProps> = ({
             width: '100%',
             height: '100%',
             objectFit: 'cover',
+            filter: tokens.imageFilter,
             transform: cameraTransform(camera, progress, beats),
           }}
         />
       </AbsoluteFill>
 
       {/* Soft editorial scrims keep type legible without hiding the artwork. */}
-      <AbsoluteFill
-        style={{
-          background: `linear-gradient(180deg, rgba(31,52,70,0.38) 0%, rgba(31,52,70,0) 22%, rgba(31,52,70,0) 58%, rgba(31,52,70,0.66) 100%)`,
-        }}
-      />
+      <AbsoluteFill style={{background: tokens.scrim}} />
+
+      {tokens.vignette ? <AbsoluteFill style={{background: tokens.vignette}} /> : null}
+      {tokens.grainOpacity > 0 ? (
+        <AbsoluteFill
+          style={{backgroundImage: GRAIN_URL, opacity: tokens.grainOpacity, mixBlendMode: 'multiply'}}
+        />
+      ) : null}
 
       {showLabel ? (
         <div
@@ -141,17 +149,17 @@ export const Scene: React.FC<SceneComponentProps> = ({
             maxWidth: '70%',
           }}
         >
-          <div style={{width: 12, backgroundColor: palette.yellow}} />
+          <div style={{width: 12, backgroundColor: tokens.accent}} />
           <div
             style={{
-              backgroundColor: 'rgba(246,243,233,0.94)',
+              backgroundColor: tokens.labelBackground,
               padding: '18px 28px',
-              fontFamily: 'Helvetica, Arial, sans-serif',
+              fontFamily: tokens.fontFamily,
               fontSize: 40,
               fontWeight: 700,
-              letterSpacing: 4,
-              textTransform: 'uppercase',
-              color: palette.navy,
+              letterSpacing: tokens.labelSpacing,
+              textTransform: tokens.labelTransform,
+              color: tokens.labelText,
             }}
           >
             {onScreenText}
@@ -182,7 +190,7 @@ export const Scene: React.FC<SceneComponentProps> = ({
           style={{
             width: 84,
             height: 8,
-            backgroundColor: palette.yellow,
+            backgroundColor: tokens.accent,
             marginBottom: 20,
             transform: `scaleX(${titleSpring})`,
             transformOrigin: 'left',
@@ -190,13 +198,13 @@ export const Scene: React.FC<SceneComponentProps> = ({
         />
         <div
           style={{
-            fontFamily: 'Helvetica, Arial, sans-serif',
+            fontFamily: tokens.fontFamily,
             fontSize: 54,
-            fontWeight: 700,
+            fontWeight: tokens.titleWeight,
             lineHeight: 1.12,
-            color: palette.cream,
+            color: tokens.text,
             letterSpacing: -0.5,
-            textShadow: '0 2px 18px rgba(0,0,0,0.35)',
+            textShadow: tokens.vignette ? 'none' : '0 2px 18px rgba(0,0,0,0.35)',
           }}
         >
           {title}
@@ -204,11 +212,11 @@ export const Scene: React.FC<SceneComponentProps> = ({
         <div
           style={{
             marginTop: 16,
-            fontFamily: 'Helvetica, Arial, sans-serif',
+            fontFamily: tokens.fontFamily,
             fontSize: 22,
             letterSpacing: 3,
             textTransform: 'uppercase',
-            color: palette.yellow,
+            color: tokens.accent,
           }}
         >
           {brand} · scene {index + 1}/{total}

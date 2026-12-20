@@ -12,6 +12,7 @@ import json
 from typing import Any
 
 from .. import vector_studio
+from ..settings import get_settings
 from .base import GeneratedImage, ImageProvider
 
 
@@ -40,6 +41,7 @@ class VectorStudioImage(ImageProvider):
             scene,
             seed=f"{(scene_meta or {}).get('round', 0)}:{(scene_meta or {}).get('attempt', 1)}",
             attempt=int((scene_meta or {}).get("attempt", 1) or 1),
+            style=get_settings().art_style,
         )
         return GeneratedImage(
             data=data,

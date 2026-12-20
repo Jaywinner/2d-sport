@@ -201,3 +201,45 @@ def test_reuse_only_returns_art_drawn_from_the_same_brief(db, episode_id):
 
     assert approved_illustration(ctx, "S01", "old broken brief")["id"] == "i1"
     assert approved_illustration(ctx, "S01", "the repaired brief") is None
+
+
+def test_the_ink_style_asks_for_linework_not_a_colour_grade():
+    """The reference look is engraving, so the brief must ask for drawing."""
+    from app.art import build_illustration_prompt, style_clause
+
+    scene = {"scene_id": "S01", "visual_description": "A pylon against a grey sky"}
+    ink = build_illustration_prompt(scene, style="ink")
+    flat = build_illustration_prompt(scene, style="editorial")
+
+    assert "hatching" in ink and "linework" in ink
+    assert "Flat vector" not in ink
+    assert "Flat vector" in flat and "hatching" not in flat
+    assert style_clause("ink") is not style_clause("editorial")
+
+
+def test_the_ink_plate_prints_on_paper_with_one_red_accent():
+    from app import vector_studio
+
+    scene = {
+        "scene_id": "S01",
+        "title": "New Leadership",
+        "visual_description": "A manager in a long coat under floodlights",
+        "background": "touchline",
+    }
+    ink = vector_studio.render_scene(scene, seed=1, style="ink")
+
+    import io
+
+    from PIL import Image
+
+    img = Image.open(io.BytesIO(ink)).convert("RGB")
+    pixels = list(img.resize((240, 135)).getdata())
+
+    red = sum(1 for r, g, b in pixels if r > 120 and g < 90 and b < 90)
+    neutral = sum(1 for r, g, b in pixels if max(r, g, b) - min(r, g, b) < 26)
+    bright = sum(1 for r, g, b in pixels if r > 195)
+
+    assert red > 0, "the accent colour is what makes it a two-colour print"
+    assert red < len(pixels) * 0.15, "the accent is used sparingly, not flooded"
+    assert neutral > len(pixels) * 0.8, "everything else prints as ink or paper"
+    assert bright > len(pixels) * 0.02, "paper has to show through the ink"

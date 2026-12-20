@@ -291,7 +291,8 @@ def _extension(mime_type: str) -> str:
 
 def generate_scene_illustration(ctx: StageContext, scene: dict[str, Any]) -> dict[str, Any]:
     scene_id = scene["scene_id"]
-    first_prompt = build_illustration_prompt(scene, feedback=None, attempt=1)
+    style = ctx.settings.art_style
+    first_prompt = build_illustration_prompt(scene, feedback=None, attempt=1, style=style)
     existing = approved_illustration(ctx, scene_id, first_prompt)
     if existing:
         return existing
@@ -304,7 +305,7 @@ def generate_scene_illustration(ctx: StageContext, scene: dict[str, Any]) -> dic
     while attempts_done < max_attempts:
         attempt = attempts_done + 1
         prompt = build_illustration_prompt(
-            scene, feedback=feedback, attempt=attempt, reference_notes=None
+            scene, feedback=feedback, attempt=attempt, reference_notes=None, style=style
         )
         ctx.log(
             f"Generating illustration for {scene_id} (attempt {attempt}/{max_attempts})",

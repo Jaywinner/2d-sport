@@ -29,6 +29,14 @@ TEAL = (111, 169, 184)
 CHARCOAL = (43, 43, 43)
 WHITE = (255, 255, 255)
 
+# Ink print: three tones on paper with a single saturated accent, the way an
+# engraved editorial plate is printed. Colours are separate from the flat palette
+# because the print runs as a different art direction, not a tint of this one.
+PAPER = (236, 232, 221)
+PAPER_SHADE = (203, 198, 186)
+INK = (24, 24, 26)
+ACCENT = (172, 36, 32)
+
 GRASS = (58, 104, 78)
 GRASS_LIGHT = (72, 124, 92)
 SEAT = (36, 56, 74)
@@ -138,6 +146,30 @@ def _grain(img: Image.Image, rng: random.Random, strength: int = 7) -> Image.Ima
     noise = noise.point(lambda v: int(128 + (v - 128) * 0.6))
     grey = Image.merge("RGBA", (noise, noise, noise, Image.new("L", (w, h), 18)))
     return Image.alpha_composite(img, grey)
+
+
+def _ink_print(img: Image.Image, rng: random.Random) -> Image.Image:
+    """Reduce the drawing to an ink plate: paper, one wash, black line, one red accent.
+
+    The accent is taken from the artwork itself, so whatever the scene used as its
+    emphasis colour becomes the red the print is known for. Nothing is invented: the
+    shapes and their arrangement are exactly what the vector pass drew.
+    """
+    from PIL import ImageChops, ImageOps
+
+    accent_mask = Image.new("L", img.size, 0)
+    hue, sat, _ = img.convert("HSV").split()
+    warm = hue.point(lambda v: 255 if 16 <= v <= 36 else 0)
+    strong = sat.point(lambda v: 255 if v > 96 else 0)
+    accent_mask = ImageChops.multiply(warm, strong)
+
+    grey = ImageOps.autocontrast(ImageOps.grayscale(img), cutoff=1)
+    # Three tones rather than a gradient: a printed plate has no smooth ramp.
+    plate = grey.point(lambda v: 0 if v < 92 else (128 if v < 168 else 255))
+    plate = ImageOps.colorize(plate, black=INK, mid=PAPER_SHADE, white=PAPER)
+    plate.paste(Image.new("RGB", img.size, ACCENT), mask=accent_mask)
+    plate = _vignette(_grain(plate.convert("RGBA"), rng, 9), 0.30)
+    return plate.convert("RGB")
 
 
 def _haze(img: Image.Image, y_from: float, y_to: float, colour=TEAL, strength: float = 0.22):
@@ -1156,7 +1188,11 @@ def scene_kind(scene: dict[str, Any]) -> str:
 
 
 def render_scene(
-    scene: dict[str, Any], *, seed: int | str = 0, attempt: int = 1
+    scene: dict[str, Any],
+    *,
+    seed: int | str = 0,
+    attempt: int = 1,
+    style: str = "editorial",
 ) -> bytes:
     """Draw one storyboard scene and return it as PNG bytes.
 
@@ -1172,6 +1208,8 @@ def render_scene(
     img = _vignette(img, 0.50)
     img = _grain(img, rng, 6)
     img = img.convert("RGB").resize((WIDTH, HEIGHT), Image.LANCZOS)
+    if style == "ink":
+        img = _ink_print(img, rng)
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
     return buf.getvalue()

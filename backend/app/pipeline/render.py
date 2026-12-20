@@ -159,6 +159,7 @@ def render_episode(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str, An
             "episodeId": ctx.episode_id,
             "title": ctx.episode().get("title"),
             "brand": settings.app_name,
+            "style": settings.art_style,
             "dryRun": ctx.providers.is_simulated,
             "fps": settings.video_fps,
             "width": settings.video_width,
