@@ -324,13 +324,14 @@ def build_illustration_prompt(
 
     diagram = scene.get("tactical_diagram")
     if diagram:
-        labels = diagram.get("labels", []) if isinstance(diagram, dict) else []
+        # The labels are named here only to be excluded: a diffusion model asked for
+        # "label chips" draws its own, and its spelling is unreliable ("MichAAGH" for
+        # "Mudryk"). The renderer sets the real labels in the studio's type over the
+        # top, so the artwork must arrive clean.
         kind = diagram.get("type") if isinstance(diagram, dict) else diagram
-        shown = ", ".join(_clip(label, 30) for label in labels[:4])
         parts.append(
-            f"Top-down tactical diagram of {kind}"
-            + (f" ({shown})" if shown else "")
-            + ", warm-yellow movement arrows, navy overlay grid."
+            f"Top-down tactical diagram of {kind}, warm-yellow movement arrows, "
+            "navy overlay grid, empty label spaces and blank marker discs."
         )
 
     parts.append(STYLE_CLAUSE)
@@ -339,8 +340,8 @@ def build_illustration_prompt(
     )
     if diagram:
         parts.append(
-            "Short label chips and shirt numbers on the diagram are intended and belong "
-            "to the shot; no other text."
+            "Leave every label space blank: the names, numbers and captions are set "
+            "over the artwork later, so no lettering of any kind is drawn."
         )
     if reference_notes:
         parts.append(f"Keep character designs consistent: {_clip(reference_notes, 160)}")

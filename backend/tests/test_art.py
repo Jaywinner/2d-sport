@@ -110,9 +110,12 @@ def test_the_prompt_does_not_forbid_what_the_illustrator_draws():
     """The studio's own prompt used to ban the label chips the studio draws.
 
     Inspection enforced that ban, so every diagram scene was rejected for a text
-    artifact it was asked to contain. The art direction, the illustration prompt and
-    the inspector now agree: chips and shirt numbers belong to a diagram, and grass
-    is muted sage green rather than a palette violation.
+    artifact it was asked to contain. Chips and shirt numbers belong to a diagram,
+    and grass is muted sage green rather than a palette violation.
+
+    That still holds for the vector engine, which sets real type. A diffusion model
+    cannot spell — it wrote "MichAAGH" for "Mudryk" — so the AI prompt asks for
+    blank label spaces and the renderer sets the words over the top.
     """
     from app.art import ART_DIRECTION, build_illustration_prompt, inspection_prompt
 
@@ -129,7 +132,8 @@ def test_the_prompt_does_not_forbid_what_the_illustrator_draws():
         "tactical_diagram": {"type": "positional shape", "labels": ["False nine"]},
     }
     prompt = build_illustration_prompt(diagram_scene)
-    assert "label chips and shirt numbers" in prompt
+    assert "blank" in prompt.lower()
+    assert "False nine" not in prompt
 
     inspection = inspection_prompt(diagram_scene)
     assert "SHOT: board" in inspection

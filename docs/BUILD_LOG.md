@@ -1020,3 +1020,19 @@ generations. The brief repair should remove most of that waste, but the free tie
 about one episode a day. Diagram-only scenes could be routed to the free vector
 engine to cut the image count by roughly a third; that is a look decision, not a
 default to switch silently.
+
+## Diagrams: the model cannot spell, so it should not try
+
+The approved diagram scenes from episode `d1395cd0233a` scored 93-94 and read well
+at a glance, but their label chips said "Champions", "Falour", "MichAAGH" and
+"Mudmo". The prompt had invited that: the art direction allows label chips, and the
+illustration prompt passed the scene's labels to the model as text to draw.
+
+Lettering is now split by engine. The vector engine sets real type and keeps the
+chips. The AI prompt asks for blank label spaces and blank marker discs, and the
+renderer sets the names, numbers and captions over the artwork in the studio's type,
+which is where readable text has to come from anyway.
+
+Test: `test_a_diagram_is_asked_for_blank_labels_not_lettering`, and
+`test_the_prompt_does_not_forbid_what_the_illustrator_draws` now states the split
+between the two engines. Full suite passes.

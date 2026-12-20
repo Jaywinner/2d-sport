@@ -159,3 +159,19 @@ def test_the_inspector_treats_a_crest_as_fatal():
     assert "critical defect" in brief
     assert "cannot license it" in brief
     assert "Never treat a crest as an incidental smudge" in brief
+
+
+def test_a_diagram_is_asked_for_blank_labels_not_lettering():
+    """A diffusion model's spelling is not usable; the renderer sets the labels."""
+    prompt = build_illustration_prompt(
+        {
+            "scene_id": "S05",
+            "background": "pitch",
+            "illustration_prompt": "A tactical diagram of the left channel.",
+            "tactical_diagram": {"type": "movement arrows", "labels": ["Mudryk", "Kanté"]},
+        }
+    )
+    assert "Mudryk" not in prompt
+    assert "Kanté" not in prompt
+    assert "blank" in prompt.lower()
+    assert "label chips" not in prompt.lower()
