@@ -117,6 +117,52 @@ class ResearchDoc(ProviderModel):
     notice: str | None = None
 
 
+# A small model asked for a section kind reaches for the word that fits the story
+# rather than the word in the schema: "turn" for the pivot, "evidence" for the
+# proof. Failing a finished script over that wastes a whole research pass, so the
+# vocabulary is mapped onto the allowed set. Anything unrecognised keeps the
+# default, which is what an unlabelled section would have been given anyway.
+_SECTION_KINDS = {
+    "hook", "context", "question", "background", "explanation", "example",
+    "counterargument", "consequences", "conclusion",
+}
+
+_KIND_SYNONYMS = {
+    "intro": "hook", "introduction": "hook", "opening": "hook", "teaser": "hook",
+    "cold_open": "hook", "premise": "hook",
+    "setup": "context", "setting": "context", "stakes": "context", "recap": "context",
+    "problem": "question", "thesis": "question", "central_question": "question",
+    "history": "background", "origin": "background", "origins": "background",
+    "backstory": "background", "timeline": "background",
+    "analysis": "explanation", "main": "explanation", "body": "explanation",
+    "turn": "explanation", "turning_point": "explanation", "pivot": "explanation",
+    "mechanism": "explanation", "detail": "explanation", "key_point": "explanation",
+    "evidence": "example", "proof": "example", "case": "example", "case_study": "example",
+    "examples": "example", "illustration": "example", "supporting_example": "example",
+    "counter": "counterargument", "counter_point": "counterargument",
+    "counter_argument": "counterargument", "counter_arguments": "counterargument",
+    "counterargument_section": "counterargument",
+    "objection": "counterargument", "alternative": "counterargument",
+    "alternative_interpretation": "counterargument", "caveat": "counterargument",
+    "implication": "consequences", "implications": "consequences", "impact": "consequences",
+    "aftermath": "consequences", "outcome": "consequences", "legacy": "consequences",
+    "summary": "conclusion", "ending": "conclusion", "wrap_up": "conclusion",
+    "close": "conclusion", "takeaway": "conclusion", "finale": "conclusion",
+}
+
+
+def normalise_section_kind(value: Any) -> str:
+    """Map a model's own word for a section onto the schema's vocabulary."""
+    if not isinstance(value, str):
+        return "explanation"
+    key = value.strip().lower().replace("-", "_").replace(" ", "_").replace("/", "_")
+    if key in _SECTION_KINDS:
+        return key
+    if key.endswith("s") and key[:-1] in _SECTION_KINDS:
+        return key[:-1]
+    return _KIND_SYNONYMS.get(key, "explanation")
+
+
 class ScriptSection(ProviderModel):
     heading: str
     kind: Literal[
@@ -125,6 +171,13 @@ class ScriptSection(ProviderModel):
     ] = "explanation"
     narration: str = Field(min_length=20)
     research_refs: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _map_kind(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "kind" in data:
+            data["kind"] = normalise_section_kind(data["kind"])
+        return data
 
 
 class ScriptDoc(ProviderModel):

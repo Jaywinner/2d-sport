@@ -207,3 +207,38 @@ def test_the_research_stage_survives_a_boolean_supporting_field(db, episode_id, 
     ).fetchone()
     assert stored["supporting"] == "true"
     assert stored["confidence"] == "high"
+
+
+def test_a_section_kind_in_the_models_own_words_is_mapped():
+    """A small model writes "turn" and "evidence"; the schema allows neither."""
+    from app.schemas import ScriptSection, normalise_section_kind
+
+    assert normalise_section_kind("turn") == "explanation"
+    assert normalise_section_kind("evidence") == "example"
+    assert normalise_section_kind("Counter-Argument") == "counterargument"
+    assert normalise_section_kind("examples") == "example"
+    assert normalise_section_kind("  Hook ") == "hook"
+    # an unknown word keeps the field default rather than failing the script
+    assert normalise_section_kind("payoff") == "explanation"
+    assert normalise_section_kind(None) == "explanation"
+
+    section = ScriptSection(heading="The pivot", kind="turn", narration="x" * 30)
+    assert section.kind == "explanation"
+
+
+def test_a_script_with_invented_kinds_still_validates():
+    from app.schemas import ScriptDoc
+
+    doc = ScriptDoc.model_validate(
+        {
+            "title": "A story",
+            "hook": "It started with a rumour.",
+            "estimated_duration_sec": 120,
+            "word_count": 300,
+            "sections": [
+                {"heading": "Opening", "kind": "turn", "narration": "The club changed hands."},
+                {"heading": "Proof", "kind": "evidence", "narration": "The accounts showed it."},
+            ],
+        }
+    )
+    assert [s.kind for s in doc.sections] == ["explanation", "example"]

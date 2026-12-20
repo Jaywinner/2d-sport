@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ..art import ART_DIRECTION, SHOTS
+from ..art import ART_DIRECTION, SHOTS, sanitise_scene
 from ..providers.base import ProviderError
 from ..schemas import (
     RESEARCH_SCHEMA,
@@ -537,6 +537,24 @@ def run_storyboard(ctx: StageContext, script: ScriptDoc) -> StoryboardDoc:
             raise ProviderError(
                 f"Storyboard output failed schema validation: {exc}", retryable=True
             ) from exc
+
+    cleaned = [sanitise_scene(scene.model_dump()) for scene in storyboard.scenes]
+    repaired = sum(
+        1
+        for before, after in zip(storyboard.scenes, cleaned)
+        if before.illustration_prompt != after["illustration_prompt"]
+        or before.background != after["background"]
+    )
+    storyboard = storyboard.model_copy(
+        update={"scenes": [StoryboardScene.model_validate(scene) for scene in cleaned]}
+    )
+    if repaired:
+        # The text model writes crests, slogans and text into briefs however firmly
+        # the prompt forbids it; the repair is recorded rather than hidden.
+        ctx.log(
+            f"Repaired {repaired} scene brief(s): removed brand marks or aligned the shot",
+            data={"repaired": repaired},
+        )
 
     total = sum(scene.duration_sec for scene in storyboard.scenes)
     storyboard = storyboard.model_copy(update={"total_duration_sec": round(total, 1)})

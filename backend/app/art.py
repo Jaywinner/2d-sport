@@ -64,6 +64,71 @@ def shot_brief(name: str) -> str:
     return SHOTS.get(str(name or "").strip().lower(), "")
 
 
+# Words in a scene brief that name a shot, in priority order. "pitch" is last
+# because almost every football sentence contains it.
+_SHOT_SIGNALS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("touchline", ("touchline", "dugout", "sideline", "long coat", "arms folded")),
+    ("press", ("press conference", "microphone", "press table", "press room")),
+    ("crowd", ("crowd", "supporters", "a stand", "terrace", "banner", "flags")),
+    ("trophy", ("trophy", "plinth", "confetti", "medal")),
+    ("board", ("tactics board", "whiteboard", "magnet", "chalk")),
+    ("pitch", ("from above", "both teams in formation", "top-down", "bird")),
+)
+
+
+def resolve_shot(scene: dict[str, Any]) -> str:
+    """The shot a scene actually asks for, judged from its own words.
+
+    A storyboard can name the shot "pitch" and then write a sentence about a
+    manager on the touchline. The illustrator draws the shot and the inspector
+    judges the sentence, so the two disagree and every attempt is rejected. The
+    subject wins: it is the specific thing the narration is making.
+    """
+    named = str(scene.get("background") or "").strip().lower()
+    subject = strip_brand_marks(
+        f"{scene.get('illustration_prompt') or ''} {scene.get('visual_description') or ''}"
+    ).lower()
+    for shot, signals in _SHOT_SIGNALS:
+        if any(signal in subject for signal in signals):
+            return shot
+    return named if named in SHOTS else "pitch"
+
+
+def sanitise_scene(scene: dict[str, Any]) -> dict[str, Any]:
+    """Rewrite one storyboard scene so its brief is drawable and internally consistent.
+
+    Applied once when the storyboard is created, so the illustrator, the inspector
+    and the dashboard all read the same clean requirement instead of each repairing
+    a different copy.
+    """
+    prompt = strip_brand_marks(scene.get("illustration_prompt") or "")
+    visual = strip_brand_marks(scene.get("visual_description") or "")
+    shot = resolve_shot({**scene, "illustration_prompt": prompt, "visual_description": visual})
+    fallback = shot_brief(shot)
+    return {
+        **scene,
+        "illustration_prompt": prompt or visual or fallback,
+        "visual_description": visual or prompt or fallback,
+        "background": shot,
+    }
+
+
+def _drop_other_shots(subject: str, shot: str) -> str:
+    """Drop sentences in a brief that describe a different shot than the chosen one."""
+    if not subject:
+        return ""
+    kept: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+", subject):
+        text = sentence.lower()
+        other = any(
+            name != shot and any(signal in text for signal in signals)
+            for name, signals in _SHOT_SIGNALS
+        )
+        if not other:
+            kept.append(sentence.strip())
+    return " ".join(kept).strip()
+
+
 NEGATIVE_PROMPT = (
     "photograph, photorealistic, 3D render, text, letters, watermark, signature, logo, "
     "club crest, sponsor logo, extra limbs, extra fingers, deformed hands, distorted face, "
@@ -134,39 +199,75 @@ STYLE_CLAUSE = (
 # image model a brand mark and a word to misspell, and the studio can license
 # neither. The mark is rewritten to the plain object that carries it.
 # Marks the studio cannot license, and lettering an image model can only misspell.
-_MARK_WORDS = r"(?:logo|crest|badge|emblem|wordmark|watermark|headline|slogan|banner text)"
-_MARK_PHRASE = re.compile(
-    rf"\b(?:the\s+)?(?:[\w'&.-]+\s+){{0,3}}{_MARK_WORDS}s?\b", re.I
+# A diffusion model draws the thing it is told about, so naming a crest produces a
+# crest with a mangled name under it. The clause that asks for one is dropped whole:
+# splicing a substitute noun into the middle of a sentence produces broken English,
+# which the model then illustrates literally.
+_MARK_CLAUSE = re.compile(
+    r"\b(?:logo|crest|badge|emblem|wordmark|watermark|insignia)s?\b", re.I
 )
-_MARK_CONTEXT = (
-    (re.compile(r"\b(screen|tablet|phone|monitor|display|board|television|tv)\b", re.I), "a blank screen"),
-    (re.compile(r"\b(shirt|kit|jersey|strip)\b", re.I), "a plain shirt"),
-    (re.compile(r"\b(newspaper|paper|programme|program|magazine)\b", re.I), "a plain page"),
+_QUOTED_TEXT = re.compile(r"[\"\u2018\u2019\u201c\u201d][^\"\u2018\u2019\u201c\u201d]{2,40}[\"\u2018\u2019\u201c\u201d]")
+_TEXT_DEMAND = re.compile(
+    r"\b(?:the\s+)?(?:words?|lettering|letter|titles?|text|headline|slogan|caption)\b", re.I
 )
+_CLAUSE_BREAK = re.compile(r"(?<=[.;:!?])\s+|,\s*|\s+\u2014\s+")
+# "Use deep navy for the badge" survives the mark filter when the badge is gone but
+# the sentence is not; the palette is carried by the style clause anyway.
+_PALETTE_DIRECTIVE = re.compile(
+    r"\b(?:use|using|with|and)\b[^,.;]*\bfor\b"
+    r"|\b(?:deep navy|warm yellow|muted teal|cream|charcoal|white|black)\b[^,.;]*\bfor\b",
+    re.I,
+)
+_SOFT_OPENERS = {"use", "using", "with", "and", "the", "a", "an", "in", "on", "showing"}
 
 
 def strip_brand_marks(text: str) -> str:
-    """Rewrite requests for logos, crests and lettering into plain objects.
+    """Remove clauses that ask for a brand mark, a slogan or literal lettering.
 
-    The mark is named after whatever carries it — a screen, a shirt, a page — so
-    the sentence still reads as English once the brand is gone.
+    The studio cannot license a crest and cannot make a diffusion model spell, so
+    anything that names one is dropped rather than rewritten. Clauses are removed
+    whole so the sentences that remain still read as English.
     """
-    cleaned = text or ""
-    if not _MARK_PHRASE.search(cleaned):
-        return " ".join(cleaned.split())
-    replacement = "a plain surface"
-    for pattern, phrase in _MARK_CONTEXT:
-        if pattern.search(cleaned):
-            replacement = phrase
-            break
-    cleaned = _MARK_PHRASE.sub(replacement, cleaned)
-    if replacement == "a plain shirt":
-        # "a plain shirt on a blue shirt" is not a sentence.
-        cleaned = re.sub(r"\s+on\s+(?:a|the)\s+[\w-]+\s+shirt", "", cleaned, flags=re.I)
-    cleaned = re.sub(r"\b(?:a|an|the)\s+(?:a|an)\b", lambda m: m.group(0).split()[0], cleaned, flags=re.I)
-    cleaned = re.sub(r"\s+([.,;])", r"\1", cleaned)
-    cleaned = re.sub(r"\.\s*\.", ".", cleaned)
-    return " ".join(cleaned.split())
+    cleaned = " ".join((text or "").split())
+    if not cleaned:
+        return ""
+    if not (
+        _MARK_CLAUSE.search(cleaned)
+        or _QUOTED_TEXT.search(cleaned)
+        or _TEXT_DEMAND.search(cleaned)
+    ):
+        return cleaned
+
+    clauses = [clause for clause in _CLAUSE_BREAK.split(cleaned) if clause and clause.strip()]
+    kept: list[str] = []
+    dropped_head = False
+    for position, clause in enumerate(clauses):
+        if _MARK_CLAUSE.search(clause) or _QUOTED_TEXT.search(clause) or _TEXT_DEMAND.search(clause):
+            dropped_head = dropped_head or not kept
+        if not clause or not clause.strip():
+            continue
+        if _MARK_CLAUSE.search(clause) or _QUOTED_TEXT.search(clause) or _TEXT_DEMAND.search(clause):
+            continue
+        if _PALETTE_DIRECTIVE.search(clause):
+            continue
+        kept.append(clause.strip())
+
+    # A leading "With ..." is a modifier of the noun that was just dropped, and so
+    # is a one-word remnant like "Shadowed."; both describe a thing that is gone.
+    while kept and re.match(r"^(?:with|and|showing)\b", kept[0], re.I):
+        kept.pop(0)
+    if dropped_head:
+        while kept and len(kept[0].split()) <= 2:
+            kept.pop(0)
+
+    if not kept:
+        return ""
+    for index in range(1, len(kept)):
+        head = kept[index].split(maxsplit=1)[0].lower().strip(",.")
+        if head in _SOFT_OPENERS:
+            kept[index] = kept[index][0].lower() + kept[index][1:]
+    joined = ", ".join(kept).rstrip(",;:")
+    return joined[0].upper() + joined[1:] if joined else ""
 
 
 def _clip(value: Any, limit: int) -> str:
@@ -189,13 +290,25 @@ def build_illustration_prompt(
     leads, style follows in one sentence, and the scene brief is clipped rather than
     pasted whole.
     """
+    shot = resolve_shot(scene)
     subject = _clip(
-        strip_brand_marks(scene.get("illustration_prompt") or scene.get("visual_description")), 420
+        _drop_other_shots(
+            strip_brand_marks(
+                scene.get("illustration_prompt") or scene.get("visual_description")
+            ),
+            shot,
+        ),
+        420,
     )
     setting = _clip(scene.get("background"), 60)
-    brief = shot_brief(scene.get("background"))
-    parts = [f"{brief[0].upper() + brief[1:]}."] if brief else []
-    parts.append(f"{subject}.")
+    brief = shot_brief(shot)
+    # The subject leads: a diffusion model weights the opening words and treats the
+    # rest as modifiers. The shot sentence follows as the composition cue.
+    parts: list[str] = []
+    if subject:
+        parts.append(f"{subject}.")
+    if brief:
+        parts.append(f"{brief[0].upper() + brief[1:]}.")
 
     beat = _clip(strip_brand_marks(scene.get("visual_description")), 160)
     if beat and beat.lower() not in subject.lower():
@@ -238,14 +351,17 @@ def build_illustration_prompt(
 
 def inspection_prompt(scene: dict[str, Any], art_direction: str | None = None) -> str:
     characters = scene.get("characters") or []
+    shot = resolve_shot(scene)
+    requirement = strip_brand_marks(
+        scene.get("illustration_prompt") or scene.get("visual_description") or ""
+    )
     return f"""You are the visual quality inspector for an illustrated football documentary.
 
 Evaluate the attached illustration against the scene requirement below.
 
-SHOT: {scene.get('background') or 'not named'}
+SHOT: {shot}
 SCENE: {scene.get('scene_id')} — {scene.get('title')}
-INTENDED MEANING: {scene.get('visual_description')}
-SCENE PROMPT THAT WAS USED: {scene.get('illustration_prompt')}
+INTENDED MEANING: {requirement or shot_brief(shot)}
 EXPECTED CHARACTERS: {', '.join(characters) if characters else 'no specific recurring character'}
 TACTICAL DIAGRAM REQUIRED: {'yes' if scene.get('tactical_diagram') else 'no'}
 
@@ -258,6 +374,12 @@ formation), press (a manager at a press table with microphones), trophy (a cup o
 a plinth with confetti). The SHOT named above is the requirement: judge scene
 accuracy against that shot, and against whether the frame carries the idea the
 narration is making.
+
+The illustrator draws the artwork only. Titles, captions, stat numbers, label
+ribbons, crests, sponsor names and any other lettering are added afterwards by the
+renderer, and a club crest or brand mark is never drawn at all because the studio
+cannot license it. Never mark a scene down for missing words, a missing crest or a
+missing badge, and never ask for one to be added.
 
 WHAT THIS HOUSE STYLE IS ALLOWED TO DO
 - People are drawn from behind or at a distance, in flat vector, without a

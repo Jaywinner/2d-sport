@@ -967,3 +967,56 @@ scenes through the real Workers AI endpoint; the outputs are what the table in
 the new model: the free Neuron allowance for the day was spent by the comparison
 runs and the operator's own episode. Episode `d1395cd0233a` is queued and will
 draw its illustrations when the allowance resets.
+
+## Scene briefs: drawable, consistent, and judged the way they were drawn
+
+Episode `d1395cd0233a` reached image generation on the new model and four of seven
+scenes blocked after three attempts each. The inspector was not wrong; the briefs
+were.
+
+**What the briefs asked for.** `S02` read "A close-up of the Chelsea badge ... The
+words 'New Ownership' appear in the foreground" and then, in the same prompt, "No
+text, no lettering, no logos". The model drew a crest with `New Ownershipy` on it
+and the inspector failed it, correctly. `S04` was named shot `pitch` and opened with
+"The whole pitch from above with both teams in formation", then described
+Pochettino on the touchline: the illustrator drew the first sentence, the inspector
+judged the second, and no attempt could ever satisfy both.
+
+**What the repair does.**
+
+- `art.strip_brand_marks()` removes the whole clause that names a crest, a slogan or
+  lettering, instead of splicing a substitute noun into the sentence. The previous
+  version turned "a close-up of the Chelsea badge" into "a close-up a plain surface"
+  and "deep navy for the badge" into "deep a plain surface", which the model then
+  illustrated literally.
+- `art.resolve_shot()` reads the shot from the scene's own words, so a scene whose
+  subject is a manager on the touchline is drawn and judged as a touchline shot even
+  when the storyboard labelled it `pitch`.
+- `art._drop_other_shots()` removes sentences in a brief that describe a different
+  shot than the one chosen, so the prompt holds one composition.
+- `art.sanitise_scene()` applies all of it once, when the storyboard is created, and
+  the repair is logged with a count. Illustrator, inspector and dashboard then read
+  the same text instead of each repairing a private copy.
+- The inspection brief now states that lettering, crests and brand marks belong to
+  the renderer and must never be demanded from the illustrator.
+- The prompt still leads with the subject, because a diffusion model weights the
+  opening words; the shot sentence follows as the composition cue.
+
+**Verified.** On a rebuilt storyboard the repair logged "Repaired 3 scene brief(s)":
+`S04` came out as a coherent `touchline` scene, and the crest-only scene fell back
+to its shot brief instead of asking for a mark. `S01`, `S03`, `S05`, `S06`, `S07`
+were left alone. Tests: `test_brand_marks_are_removed_whole_so_the_sentence_still_reads`,
+`test_a_scene_whose_brief_was_only_a_crest_falls_back_to_its_shot`,
+`test_the_shot_follows_the_subject_when_the_brief_contradicts_it`, plus the existing
+prompt-order and crest-is-fatal tests. Full suite passes.
+
+**Not verified.** No illustration has been drawn from a repaired brief yet: the
+account's daily Neurons ran out during the previous attempt. The episode is queued
+and will resume at the next reset.
+
+**Cost finding.** One seven-scene episode with four blocked scenes consumed roughly
+the whole 10,000-Neuron daily allowance, because a blocked scene costs three
+generations. The brief repair should remove most of that waste, but the free tier is
+about one episode a day. Diagram-only scenes could be routed to the free vector
+engine to cut the image count by roughly a third; that is a look decision, not a
+default to switch silently.

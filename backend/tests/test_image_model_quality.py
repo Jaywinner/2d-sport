@@ -96,19 +96,59 @@ def test_a_logo_request_never_reaches_the_image_model():
         }
     )
     assert "Clearlake" not in prompt
-    assert "showing a blank screen" in prompt.lower()
+    assert "logo in an office" not in prompt
     # the style clause still forbids lettering; what must not survive is the request
     assert "no logos" in prompt.lower()
+    assert "An executive reads a takeover statement" in prompt
 
 
-def test_brand_marks_are_rewritten_to_the_object_that_carries_them():
-    assert "blank screen" in strip_brand_marks("A tablet showing the Chelsea crest.")
-    assert "plain shirt" in strip_brand_marks("The club badge on a blue shirt.")
-    assert "plain page" in strip_brand_marks("A newspaper headline about the sale.")
+def test_brand_marks_are_removed_whole_so_the_sentence_still_reads():
+    # the clause goes, not just the noun: splicing a substitute in produced
+    # "a close-up a plain surface" and the model illustrated the nonsense
+    assert strip_brand_marks("A close-up of the Chelsea badge, shadowed.") == ""
+    assert (
+        strip_brand_marks("Pochettino stands on the touchline, looking at the club crest.")
+        == "Pochettino stands on the touchline"
+    )
+    # a request for lettering is a request the illustrator cannot honour
+    assert strip_brand_marks("A banner, the words 'New Era' across it.") == "A banner"
     # an ordinary brief is left alone
     assert strip_brand_marks("Pochettino watches from the touchline.") == (
         "Pochettino watches from the touchline."
     )
+
+
+def test_a_scene_whose_brief_was_only_a_crest_falls_back_to_its_shot():
+    from app.art import sanitise_scene
+
+    scene = sanitise_scene(
+        {
+            "scene_id": "S02",
+            "title": "Ownership",
+            "background": "pitch",
+            "illustration_prompt": "A close-up of the Chelsea badge. The words 'New Ownership' appear.",
+            "visual_description": "a close-up of the badge",
+        }
+    )
+    assert "badge" not in scene["illustration_prompt"].lower()
+    assert "Chelsea" not in scene["illustration_prompt"]
+    assert scene["illustration_prompt"]
+
+
+def test_the_shot_follows_the_subject_when_the_brief_contradicts_it():
+    from app.art import resolve_shot
+
+    # named "pitch" but the sentence is about a manager on the touchline
+    scene = {
+        "background": "pitch",
+        "illustration_prompt": "The whole pitch from above with both teams in formation. "
+        "Mauricio Pochettino stands on the touchline, clipboard in hand.",
+        "visual_description": "a touchline shot with Mauricio Pochettino",
+    }
+    assert resolve_shot(scene) == "touchline"
+    prompt = build_illustration_prompt(scene)
+    assert "touchline" in prompt.lower()
+    assert "both teams in formation" not in prompt.lower()
 
 
 def test_the_inspector_treats_a_crest_as_fatal():
