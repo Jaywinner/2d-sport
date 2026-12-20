@@ -104,7 +104,7 @@ def get_providers() -> ProviderBundle:
     vision = vendor(vision_kind)[1]
     tts = vendor(tts_kind)[3]
     if image_kind == "cloudflare":
-        image = build_cloudflare_image_provider(get_settings().cloudflare)
+        image = build_cloudflare_image_provider(runtime_config.cloudflare_config())
     else:
         image = vendor(image_kind)[2]
 
@@ -132,14 +132,20 @@ def provider_status() -> dict:
         "models": {
             "text": gemini.text_model,
             "vision": gemini.vision_model,
-            "image": settings.cloudflare.model if image_is_cloudflare else gemini.image_model,
+            "image": (
+                runtime_config.cloudflare_config().model
+                if image_is_cloudflare
+                else gemini.image_model
+            ),
             "tts": gemini.tts_model,
             "tts_voice": gemini.tts_voice,
         },
         "gemini_key_configured": bool(gemini.api_key),
         "gemini_key_source": runtime_config.gemini_key_source(),
         "gemini_key_hint": runtime_config.describe()["gemini"]["key_hint"],
-        "cloudflare_configured": settings.cloudflare.configured,
+        "cloudflare_configured": bool(runtime_config.cloudflare_config().configured),
+        "cloudflare_account_id": runtime_config.cloudflare_config().account_id or "",
+        "cloudflare_token_source": runtime_config.cloudflare_token_source(),
         "pollinations": {
             "text_model": settings.pollinations.text_model,
             "image_model": settings.pollinations.image_model,

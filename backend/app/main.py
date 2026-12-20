@@ -5,11 +5,13 @@ from __future__ import annotations
 import dataclasses
 import json
 import mimetypes
+import os
 import re
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
@@ -289,10 +291,17 @@ class ProviderSettingsRequest(BaseModel):
     gemini_tts_voice: str | None = None
     gemini_api_key: str | None = None
     clear_key: bool = False
+    cloudflare_account_id: str | None = None
+    cloudflare_image_model: str | None = None
+    cloudflare_api_token: str | None = None
+    clear_cloudflare_token: bool = False
 
 
 class ProviderTestRequest(BaseModel):
     api_key: str | None = None
+    target: Literal["gemini", "cloudflare"] = "gemini"
+    account_id: str | None = None
+    api_token: str | None = None
 
 
 class PasswordChangeRequest(BaseModel):
@@ -912,6 +921,8 @@ def update_provider_settings(
         "gemini_image_model",
         "gemini_tts_model",
         "gemini_tts_voice",
+        "cloudflare_account_id",
+        "cloudflare_image_model",
     ):
         value = getattr(payload, key)
         if value is not None:
@@ -932,6 +943,17 @@ def update_provider_settings(
         secrets_store.clear("gemini_api_key")
         key_action = "Gemini key removed; the deployment environment is used if it has one"
 
+    cloudflare_token = _clean_api_key(payload.cloudflare_api_token or "")
+    token_action = None
+    if cloudflare_token:
+        secrets_store.set("cloudflare_api_token", cloudflare_token)
+        token_action = f"Cloudflare token updated ({secrets_store.hint(cloudflare_token)})"
+    elif payload.clear_cloudflare_token:
+        secrets_store.clear("cloudflare_api_token")
+        token_action = (
+            "Cloudflare token removed; the deployment environment is used if it has one"
+        )
+
     reset_provider_cache()
     runtime_config.invalidate()
 
@@ -946,6 +968,11 @@ def update_provider_settings(
                 "INSERT INTO admin_audit(actor, action, detail, created_at) VALUES(?,?,?,?)",
                 (user["email"], "credential", key_action, iso()),
             )
+        if token_action:
+            conn.execute(
+                "INSERT INTO admin_audit(actor, action, detail, created_at) VALUES(?,?,?,?)",
+                (user["email"], "credential", token_action, iso()),
+            )
     return {
         "settings": runtime_config.describe(),
         "providers": provider_status(),
@@ -953,15 +980,124 @@ def update_provider_settings(
     }
 
 
+def _test_cloudflare(payload: ProviderTestRequest) -> dict[str, Any]:
+    """Verify a Cloudflare token and the account's Workers AI access.
+
+    Two things can be wrong and they need different fixes, so both are checked:
+    the token itself (``/user/tokens/verify``) and whether that token can reach the
+    account's Workers AI (``/ai/models/search``). Neither call spends Neurons — a
+    generation would, and a settings screen should not bill the free allowance.
+    """
+    config = runtime_config.cloudflare_config()
+    token = (payload.api_token or "").strip() or config.api_token
+    account_id = (payload.account_id or "").strip() or config.account_id
+    if not token:
+        return {
+            "ok": False,
+            "reason": "missing_credentials",
+            "detail": "No Cloudflare API token is configured. Paste one and save it first.",
+        }
+    if not account_id:
+        return {
+            "ok": False,
+            "reason": "missing_account",
+            "detail": (
+                "No Cloudflare account ID is configured. It is the 32-character "
+                "hexadecimal string in the dashboard URL or on the Workers AI page."
+            ),
+        }
+
+    headers = {"Authorization": f"Bearer {token}"}
+    base = os.environ.get("CLOUDFLARE_API_BASE", "https://api.cloudflare.com").rstrip("/")
+    started = time.monotonic()
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            verify = client.get(f"{base}/client/v4/user/tokens/verify", headers=headers)
+            if verify.status_code in {401, 403}:
+                return {
+                    "ok": False,
+                    "reason": "auth",
+                    "detail": (
+                        "Cloudflare rejected the token. Create one with the "
+                        "Workers AI permission (Read is enough to test, Edit to draw)."
+                    ),
+                }
+            if verify.status_code != 200:
+                return {
+                    "ok": False,
+                    "reason": "provider_error",
+                    "detail": f"Cloudflare token check returned {verify.status_code}.",
+                }
+            if not (verify.json().get("result") or {}).get("status") == "active":
+                return {
+                    "ok": False,
+                    "reason": "auth",
+                    "detail": "The token exists but is not active. Check its expiry or status.",
+                }
+
+            models = client.get(
+                f"{base}/client/v4/accounts/{account_id}/ai/models/search",
+                headers=headers,
+                params={"per_page": 5},
+            )
+            if models.status_code in {401, 403}:
+                return {
+                    "ok": False,
+                    "reason": "permission",
+                    "detail": (
+                        "The token is valid but cannot read Workers AI for this account. "
+                        "Add the Workers AI permission to the token."
+                    ),
+                }
+            if models.status_code == 400 or models.status_code == 404:
+                return {
+                    "ok": False,
+                    "reason": "account",
+                    "detail": (
+                        f"Cloudflare did not recognise the account ID {account_id}. "
+                        "Copy it from the Workers AI page of the right account."
+                    ),
+                }
+            if models.status_code != 200:
+                return {
+                    "ok": False,
+                    "reason": "provider_error",
+                    "detail": f"Workers AI model list returned {models.status_code}.",
+                }
+
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        available = [item.get("name") for item in (models.json().get("result") or [])]
+        chosen = config.model
+        return {
+            "ok": True,
+            "reason": "ok",
+            "model": chosen,
+            "latency_ms": elapsed_ms,
+            "detail": (
+                f"Token is active and Workers AI is reachable for {account_id} "
+                f"({elapsed_ms} ms). Drawing with {chosen}."
+            ),
+            "models_seen": [name for name in available if name][:5],
+        }
+    except httpx.HTTPError as error:
+        return {
+            "ok": False,
+            "reason": "network",
+            "detail": f"Could not reach Cloudflare: {error}",
+        }
+
+
 @app.post("/api/admin/providers/test")
 def test_provider(
     payload: ProviderTestRequest | None = None, user: dict[str, Any] = Depends(require_auth)
 ) -> dict[str, Any]:
-    """Make one real call with the current key and report exactly what happened.
+    """Make one real call with the current credentials and report exactly what happened.
 
     Quota exhaustion and a bad key are different problems with different fixes, so
     they are reported separately rather than as one "failed" banner.
     """
+    if payload and payload.target == "cloudflare":
+        return _test_cloudflare(payload)
     candidate = (payload.api_key or "").strip() if payload else ""
     config = runtime_config.gemini_config()
     if candidate:

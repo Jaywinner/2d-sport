@@ -156,3 +156,7 @@ class SlidingWindowLimiter:
         hits.append(now)
         self._hits[key] = hits
         return True
+
+    def reset(self) -> None:
+        """Forget every hit. Used by tests, which share one process-wide limiter."""
+        self._hits.clear()

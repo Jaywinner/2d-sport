@@ -87,6 +87,10 @@ class StageContext:
     def enter(self, stage: str, detail: str | None = None) -> None:
         self.stage = stage
         start, _ = STAGE_WEIGHTS.get(stage, (0.0, 0.0))
+        # Reaching a new stage means the previous attempt got past whatever failed.
+        # Leaving the old message in place makes a healthy run look broken; the
+        # history is still in job_events for anyone who needs it.
+        self.conn.execute("UPDATE episodes SET error=NULL WHERE id=?", (self.episode_id,))
         self.update_episode(status=stage, stage_detail=detail, progress=round(start, 3))
         self.conn.execute(
             "UPDATE jobs SET stage=?, progress=?, updated_at=?, heartbeat_at=? WHERE id=?",

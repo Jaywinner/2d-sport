@@ -22,12 +22,14 @@ from typing import Any
 from . import secrets_store
 from .db import connect
 from .security import iso
-from .settings import GeminiConfig, get_settings
+from .settings import CloudflareImageConfig, GeminiConfig, get_settings
 
 # Only these may be overridden. Anything else in the table is ignored, so a stray
 # row cannot rewrite arbitrary settings.
 MODE_KEYS = {"provider_mode", "text_provider", "vision_provider", "image_provider", "tts_provider"}
 MODEL_KEYS = {
+    "cloudflare_account_id",
+    "cloudflare_image_model",
     "gemini_text_model",
     "gemini_vision_model",
     "gemini_image_model",
@@ -126,6 +128,30 @@ def gemini_config() -> GeminiConfig:
     return dataclasses.replace(base, **changes)
 
 
+def cloudflare_api_token() -> str | None:
+    return secrets_store.get("cloudflare_api_token") or get_settings().cloudflare.api_token
+
+
+def cloudflare_token_source() -> str | None:
+    if secrets_store.get("cloudflare_api_token"):
+        return "dashboard"
+    if get_settings().cloudflare.api_token:
+        return "environment"
+    return None
+
+
+def cloudflare_config() -> CloudflareImageConfig:
+    """Workers AI configuration with dashboard overrides applied."""
+    base = get_settings().cloudflare
+    values = overrides()
+    changes: dict[str, Any] = {"api_token": cloudflare_api_token()}
+    if values.get("cloudflare_account_id"):
+        changes["account_id"] = values["cloudflare_account_id"]
+    if values.get("cloudflare_image_model"):
+        changes["model"] = values["cloudflare_image_model"]
+    return dataclasses.replace(base, **changes)
+
+
 def password_hash() -> str | None:
     """A password hash set from the dashboard, which wins over the environment."""
     return secrets_store.get("admin_password_hash")
@@ -133,7 +159,10 @@ def password_hash() -> str | None:
 
 def credential_fingerprint() -> str:
     """Short digest of the effective credentials, for cache invalidation."""
-    material = f"{gemini_api_key() or ''}|{password_hash() or ''}"
+    material = (
+        f"{gemini_api_key() or ''}|{cloudflare_api_token() or ''}|"
+        f"{password_hash() or ''}"
+    )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:12]
 
 
@@ -156,6 +185,20 @@ def describe() -> dict[str, Any]:
                 "tts": gemini_config().tts_model,
                 "voice": gemini_config().tts_voice,
             },
+        },
+        "cloudflare": {
+            "configured": bool(cloudflare_config().configured),
+            "account_id": cloudflare_config().account_id or "",
+            "account_id_source": (
+                "dashboard" if values.get("cloudflare_account_id") else "environment"
+            ),
+            "token_set": bool(cloudflare_api_token()),
+            "token_source": cloudflare_token_source(),
+            "token_hint": secrets_store.hint(cloudflare_api_token()),
+            "model": cloudflare_config().model,
+            "model_source": (
+                "dashboard" if values.get("cloudflare_image_model") else "environment"
+            ),
         },
         "password": {
             "from_dashboard": bool(password_hash()),

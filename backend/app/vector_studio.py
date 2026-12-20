@@ -959,28 +959,46 @@ def _scene_press(scene: dict[str, Any], rng: random.Random) -> Image.Image:
     img = _base(NAVY)
     img.alpha_composite(_vertical_gradient((W, H), _darker(NAVY, 0.42), _mix(NAVY, TEAL, 0.18)))
 
+    # The backdrop used to be six identical panels tinted 13%, which reads as one
+    # flat wall and leaves the frame without the warm accent the art direction asks
+    # for. Panels now vary in width and depth, and one wide amber panel sits behind
+    # the manager so the eye lands on him.
+    revision = int(scene.get("_attempt") or 1)
+    accent = 0.52 if revision > 1 else 0.40
     wall, d = _layer()
-    for i in range(6):
-        x0 = W * i / 6
-        col = _mix(_darker(NAVY, 0.30), [TEAL, AMBER, CREAM][i % 3], 0.13)
-        d.rectangle([x0 + 8, H * 0.04, x0 + W / 6 - 8, H * 0.60], fill=_rgba(col))
-    img.alpha_composite(_blur(wall, 10))
-    img.alpha_composite(_radial((W, H), (W * 0.22, H * 0.04), H * 0.9, _lighter(CREAM, 0.12), 0.34))
+    widths = [0.13, 0.10, 0.19, 0.09, 0.16, 0.12, 0.21]
+    x = -0.02
+    for index, width in enumerate(widths):
+        x0, x1 = W * x, W * (x + width)
+        tint = 0.20 + 0.08 * ((index % 3) == 1)
+        col = _mix(_darker(NAVY, 0.20), [TEAL, CREAM, TEAL][index % 3], tint)
+        d.rectangle([x0 + 6, H * 0.04, x1 - 6, H * 0.62], fill=_rgba(col))
+        x += width
+    # the warm panel behind the subject, plus a darker reveal for depth
+    d.rectangle([W * 0.27, H * 0.03, W * 0.545, H * 0.63], fill=_rgba(_mix(AMBER, NAVY, 1 - accent)))
+    d.rectangle([W * 0.27, H * 0.03, W * 0.275, H * 0.63], fill=_rgba(_lighter(AMBER, 0.25)))
+    img.alpha_composite(_blur(wall, 9))
+    img.alpha_composite(_radial((W, H), (W * 0.40, H * 0.30), H * 0.95,
+                                _lighter(AMBER, 0.22), 0.30 + 0.08 * (revision > 1)))
+    img.alpha_composite(_radial((W, H), (W * 0.20, H * 0.02), H * 0.9, _lighter(CREAM, 0.12), 0.30))
 
     # he stands behind the table, so the table crops him at the waist
     _manager(img, W * 0.40, H * 1.28, H * 1.06, rng=rng, pose="crossed")
 
     layer, d = _layer()
-    # the table: a surface seen from just above, then a front edge
-    d.polygon([(-40, H * 0.760), (W + 40, H * 0.740), (W + 40, H * 0.815), (-40, H * 0.835)],
-              fill=_rgba(_mix(_darker(NAVY, 0.28), TEAL, 0.20)))
-    d.polygon([(-40, H * 0.815), (W + 40, H * 0.795), (W + 40, H), (-40, H)],
-              fill=_rgba(_darker(NAVY, 0.64)))
-    d.line([(-40, H * 0.815), (W + 40, H * 0.795)], fill=_rgba(_mix(NAVY, TEAL, 0.55)),
-           width=int(H * 0.005))
+    # the desk: a lit cream top seen from just above, a teal front, an amber band
+    d.polygon([(-40, H * 0.752), (W + 40, H * 0.732), (W + 40, H * 0.812), (-40, H * 0.832)],
+              fill=_rgba(_mix(CREAM, TEAL, 0.18)))
+    d.polygon([(-40, H * 0.812), (W + 40, H * 0.792), (W + 40, H * 0.905), (-40, H * 0.925)],
+              fill=_rgba(_mix(NAVY, TEAL, 0.30)))
+    d.rectangle([-40, H * 0.905, W + 40, H * 0.945], fill=_rgba(_mix(AMBER, NAVY, 0.25)))
+    d.polygon([(-40, H * 0.945), (W + 40, H * 0.925), (W + 40, H), (-40, H)],
+              fill=_rgba(_darker(NAVY, 0.55)))
+    d.line([(-40, H * 0.812), (W + 40, H * 0.792)], fill=_rgba(_lighter(CREAM, 0.35)),
+           width=int(H * 0.004))
 
     # two microphones on the table, angled up towards him
-    for mx, scale, lean, base_y in ((0.255, 1.5, 0.026, 0.800), (0.585, 1.3, -0.022, 0.790)):
+    for mx, scale, lean, base_y in ((0.245, 1.5, 0.026, 0.798), (0.575, 1.3, -0.022, 0.788)):
         bx, by = W * mx, H * base_y
         tip_x, tip_y = bx + W * lean, H * 0.575
         d.ellipse([bx - H * 0.030 * scale, by - H * 0.010 * scale,
@@ -1137,10 +1155,17 @@ def scene_kind(scene: dict[str, Any]) -> str:
     return _kind(scene)
 
 
-def render_scene(scene: dict[str, Any], *, seed: int | str = 0) -> bytes:
-    """Draw one storyboard scene and return it as PNG bytes."""
+def render_scene(
+    scene: dict[str, Any], *, seed: int | str = 0, attempt: int = 1
+) -> bytes:
+    """Draw one storyboard scene and return it as PNG bytes.
+
+    ``attempt`` is the regeneration round. A scene builders may use it to answer the
+    inspector's critique, so attempt two is a revision rather than a redraw.
+    """
     import io
 
+    scene = {**scene, "_attempt": attempt}
     kind = _kind(scene)
     rng = _rng(kind, seed, scene.get("scene_id") or "", scene.get("title") or "")
     img = _SCENES[kind](scene, rng)

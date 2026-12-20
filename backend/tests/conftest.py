@@ -35,6 +35,23 @@ def env(tmp_path, monkeypatch):
 
     reset_settings_cache()
     storage.reset_storage_cache()
+
+    # The login and episode limiters are process-wide singletons, so their hit
+    # counts would otherwise carry over from one test to the next and make later
+    # tests fail with 429 for reasons that have nothing to do with what they check.
+    from app.main import _episode_limiter, _login_limiter
+
+    _login_limiter.reset()
+    _episode_limiter.reset()
+
+    # Dashboard overrides are cached for a few seconds in module state, and the
+    # provider bundle is cached behind them, so both would otherwise survive into
+    # the next test with a different temporary database.
+    from app import runtime_config
+    from app.providers import reset_provider_cache
+
+    runtime_config.invalidate()
+    reset_provider_cache()
     yield
     reset_settings_cache()
     storage.reset_storage_cache()

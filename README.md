@@ -202,6 +202,13 @@ CLOUDFLARE_ACCOUNT_ID=...
 CLOUDFLARE_API_TOKEN=...          # token with the Workers AI permission
 ```
 
+Both credentials can be entered on the dashboard instead of in the environment:
+*Storage & system → AI providers & credentials → Illustrations*. The account ID is
+stored with the other settings; the token goes into the same file as the Gemini key
+and is never returned to the browser. **Test Workers AI** checks the token and the
+account's Workers AI access without spending any Neurons, so a failed test costs
+nothing.
+
 Why split them: Google currently lists **every** Gemini image model as "Not
 available" on the free tier, so AI illustrations there mean enabling billing.
 Workers AI includes 10,000 Neurons per day on the Workers Free plan with no card,

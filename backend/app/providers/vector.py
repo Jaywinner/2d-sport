@@ -39,6 +39,7 @@ class VectorStudioImage(ImageProvider):
         data = vector_studio.render_scene(
             scene,
             seed=f"{(scene_meta or {}).get('round', 0)}:{(scene_meta or {}).get('attempt', 1)}",
+            attempt=int((scene_meta or {}).get("attempt", 1) or 1),
         )
         return GeneratedImage(
             data=data,

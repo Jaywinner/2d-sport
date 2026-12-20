@@ -134,12 +134,40 @@ def inspect_and_record(
         (
             inspection.score.total,
             json.dumps(inspection.score.model_dump()),
-            inspection.feedback or inspection.summary,
+            rejection_directive(inspection),
             json.dumps(inspection.critical_defects),
             illustration_id,
         ),
     )
     return inspection
+
+
+def rejection_directive(inspection: Any) -> str:
+    """The instruction the next attempt must follow.
+
+    A rejected image with no words attached used to store an empty string, and the
+    next attempt was then built from the identical prompt: the same picture, drawn
+    again, rejected again. When the inspector gives no prose the weakest criteria
+    are turned into the directive instead, so every retry is a real retry.
+    """
+    prose = (inspection.feedback or inspection.summary or "").strip()
+    if prose:
+        return prose
+    score = inspection.score
+    criteria = {
+        "scene accuracy": score.scene_accuracy,
+        "composition": score.composition,
+        "character consistency": score.character_consistency,
+        "illustration quality": score.illustration_quality,
+        "art direction": score.art_direction,
+        "technical suitability": score.technical,
+    }
+    weakest = sorted(criteria.items(), key=lambda item: item[1])[:2]
+    missing = ", ".join(f"{name} ({value:g}/100)" for name, value in weakest)
+    return (
+        f"Redraw with more care on {missing}. Keep the same subject and palette, but "
+        "strengthen the weak areas and simplify anything that reads as clutter."
+    )
 
 
 def _extension(mime_type: str) -> str:
@@ -262,7 +290,7 @@ def generate_scene_illustration(ctx: StageContext, scene: dict[str, Any]) -> dic
         ctx.conn.execute(
             "UPDATE illustrations SET status='REJECTED' WHERE id=?", (illustration_id,)
         )
-        feedback = inspection.feedback or inspection.summary
+        feedback = rejection_directive(inspection)
         ctx.log(
             f"Illustration rejected for {scene_id}",
             level="warn",

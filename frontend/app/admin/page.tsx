@@ -77,6 +77,16 @@ type ProviderDetail = {
       key_hint: string | null;
       models: Record<string, string>;
     };
+    cloudflare: {
+      configured: boolean;
+      account_id: string;
+      account_id_source: string;
+      token_set: boolean;
+      token_source: string | null;
+      token_hint: string | null;
+      model: string;
+      model_source: string;
+    };
     password: {from_dashboard: boolean; source: string};
   };
   providers: {mode: string; simulated: boolean; notice: string; vision_is_rule_based?: boolean};
@@ -90,6 +100,7 @@ type TestResult = {
   hint?: string | null;
   latency_ms?: number;
   model?: string;
+  models_seen?: string[];
 };
 
 type AuditEntry = {actor: string; action: string; detail: string; created_at: string};
@@ -109,6 +120,11 @@ export default function AdminPage() {
   const [testResult, setTestResult] = useState<TestResult | null>(null);
   const [testing, setTesting] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
+  const [cfAccount, setCfAccount] = useState('');
+  const [cfToken, setCfToken] = useState('');
+  const [cfModel, setCfModel] = useState('');
+  const [cfTest, setCfTest] = useState<TestResult | null>(null);
+  const [cfTesting, setCfTesting] = useState(false);
   const [passwordForm, setPasswordForm] = useState({current: '', next: ''});
   const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
@@ -131,6 +147,8 @@ export default function AdminPage() {
       setProviders(providerData);
       setAudit(auditData.entries);
       setModels(providerData.settings.gemini.models);
+      setCfModel((current) => current || providerData.settings.cloudflare.model);
+      setCfAccount((current) => current || providerData.settings.cloudflare.account_id);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load system data');
@@ -206,6 +224,51 @@ export default function AdminPage() {
     }
   };
 
+  const saveCloudflare = async (payload: Record<string, unknown>) => {
+    setSavingKey(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const updated = await api<ProviderDetail>('/admin/providers', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      setProviders(updated);
+      setCfToken('');
+      setMessage('Saved. Run the Workers AI test to confirm the account can draw.');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the Cloudflare settings');
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const testCloudflare = async () => {
+    setCfTesting(true);
+    setCfTest(null);
+    try {
+      setCfTest(
+        await api<TestResult>('/admin/providers/test', {
+          method: 'POST',
+          body: JSON.stringify({
+            target: 'cloudflare',
+            account_id: cfAccount.trim() || undefined,
+            api_token: cfToken.trim() || undefined,
+          }),
+        }),
+      );
+    } catch (err) {
+      setCfTest({
+        ok: false,
+        reason: 'request_failed',
+        detail: err instanceof Error ? err.message : 'The test request failed',
+      });
+    } finally {
+      setCfTesting(false);
+    }
+  };
+
   const changePassword = async (event: React.FormEvent) => {
     event.preventDefault();
     setPasswordMessage(null);
@@ -227,6 +290,8 @@ export default function AdminPage() {
   };
 
   const gemini = providers?.settings.gemini;
+  const cloudflare = providers?.settings.cloudflare;
+  const imageProvider = providers?.settings.capabilities.image ?? 'offline';
   const mode = providers?.settings.provider_mode ?? 'offline';
 
   return (
@@ -337,6 +402,139 @@ export default function AdminPage() {
             </Banner>
           </div>
         ) : null}
+
+        <div className="mt-4 border-t border-navy/10 pt-4">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[0.65rem] font-bold uppercase tracking-[0.14em] text-navy/50">
+              Illustrations
+            </span>
+            <span className="text-xs text-navy/60">drawing with {imageProvider}</span>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {(
+              [
+                ['', 'Auto'],
+                ['vector', 'Vector studio'],
+                ['cloudflare', 'Cloudflare'],
+                ['gemini', 'Gemini'],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={label}
+                className={
+                  (imageProvider === (value || mode) ? 'btn btn-primary' : 'btn btn-ghost')
+                }
+                disabled={savingKey}
+                onClick={() => saveCloudflare({image_provider: value})}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-navy/50 mt-2">
+            <strong>Vector studio</strong> draws the house style on this machine: free, instant and
+            perfectly on-palette, but diagrams rather than painted scenes.{' '}
+            <strong>Cloudflare</strong> paints real illustrations on Workers AI, which has a daily
+            free allowance measured in Neurons. Nothing is charged beyond the free plan.
+          </p>
+
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <label className="block">
+              <span className="text-[0.62rem] uppercase tracking-[0.1em] text-navy/50">
+                Account ID
+              </span>
+              <input
+                className="field w-full mt-1"
+                name="cloudflare-account-id"
+                spellCheck={false}
+                placeholder="32-character hex id"
+                value={cfAccount}
+                onChange={(event) => setCfAccount(event.target.value)}
+              />
+            </label>
+            <label className="block">
+              <span className="text-[0.62rem] uppercase tracking-[0.1em] text-navy/50">
+                API token
+              </span>
+              <input
+                className="field w-full mt-1"
+                type="password"
+                name="cloudflare-token"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={
+                  cloudflare?.token_set ? 'Paste a new token to replace it' : 'Paste your token'
+                }
+                value={cfToken}
+                onChange={(event) => setCfToken(event.target.value)}
+              />
+            </label>
+          </div>
+          <label className="block mt-2">
+            <span className="text-[0.62rem] uppercase tracking-[0.1em] text-navy/50">
+              Image model
+            </span>
+            <input
+              className="field w-full mt-1"
+              spellCheck={false}
+              placeholder="@cf/black-forest-labs/flux-1-schnell"
+              value={cfModel}
+              onChange={(event) => setCfModel(event.target.value)}
+            />
+          </label>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              className="btn btn-primary"
+              disabled={
+                savingKey ||
+                (!cfToken.trim() && !cfAccount.trim() && !cfModel.trim())
+              }
+              onClick={() =>
+                saveCloudflare({
+                  cloudflare_account_id: cfAccount.trim(),
+                  cloudflare_image_model: cfModel.trim(),
+                  ...(cfToken.trim() ? {cloudflare_api_token: cfToken.trim()} : {}),
+                  image_provider: 'cloudflare',
+                })
+              }
+            >
+              {savingKey ? 'Saving…' : 'Save & use Cloudflare'}
+            </button>
+            <button className="btn btn-ghost" disabled={cfTesting} onClick={testCloudflare}>
+              {cfTesting ? 'Testing…' : 'Test Workers AI'}
+            </button>
+            {cloudflare?.token_set ? (
+              <button
+                className="btn btn-ghost"
+                disabled={savingKey}
+                onClick={() => saveCloudflare({clear_cloudflare_token: true})}
+              >
+                Remove token
+              </button>
+            ) : null}
+          </div>
+          <p className="text-xs text-navy/50 mt-2">
+            {cloudflare?.token_set
+              ? `token ${cloudflare.token_hint} from ${cloudflare.token_source}`
+              : 'no token configured'}
+            {cloudflare?.account_id ? ` · account ${cloudflare.account_id}` : ''}
+            {' · '}The test checks the token and the account&apos;s Workers AI access without
+            spending any of the free allowance.
+          </p>
+          {cfTest ? (
+            <div className="mt-3">
+              <Banner
+                tone={cfTest.ok ? 'info' : 'danger'}
+                title={cfTest.ok ? 'Workers AI is ready' : 'Workers AI test failed'}
+              >
+                {cfTest.detail}
+                {cfTest.models_seen?.length ? (
+                  <div className="mt-1 text-xs">models visible: {cfTest.models_seen.join(', ')}</div>
+                ) : null}
+              </Banner>
+            </div>
+          ) : null}
+        </div>
 
         <details className="mt-4 border-t border-navy/10 pt-3">
           <summary className="cursor-pointer text-[0.65rem] font-bold uppercase tracking-[0.14em] text-navy/50">

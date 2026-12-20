@@ -8,12 +8,68 @@ a broken video.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+import types
+from typing import Any, Literal, Union, get_args, get_origin
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
-class SourceClaim(BaseModel):
+def _is_text(annotation: Any) -> bool:
+    if annotation is str:
+        return True
+    if get_origin(annotation) in {Union, types.UnionType}:
+        return str in get_args(annotation)
+    return False
+
+
+def _is_text_list(annotation: Any) -> bool:
+    return get_origin(annotation) is list and str in get_args(annotation)
+
+
+def _as_text_list(value: Any) -> Any:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, (list, tuple)):
+        cleaned = []
+        for item in value:
+            text = flatten_text(item)
+            if isinstance(text, str) and text.strip():
+                cleaned.append(text.strip())
+        return cleaned
+    return value
+
+
+class ProviderModel(BaseModel):
+    """Base for documents a language model produced.
+
+    A model occasionally answers a text field with ``true``, a number or a nested
+    object — ``"supporting": true`` instead of a sentence. That is a slip in
+    presentation, not a reason to throw away a completed research pass, so text
+    fields are flattened before validation and scalar lists are normalised. The
+    checks that protect the production (minimum lengths, allowed enum values,
+    unique scene ids) still run on the coerced values.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _flatten_prose(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        for name, field in cls.model_fields.items():
+            if name not in data:
+                continue
+            if _is_text(field.annotation):
+                data[name] = flatten_text(data[name])
+            elif _is_text_list(field.annotation):
+                data[name] = _as_text_list(data[name])
+        return data
+
+
+class SourceClaim(ProviderModel):
     claim: str = Field(min_length=5)
     source_title: str = Field(min_length=2)
     url: str | None = None
@@ -22,8 +78,29 @@ class SourceClaim(BaseModel):
     supporting: str | None = None
     confidence: Literal["high", "medium", "low", "unverified"] = "medium"
 
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def _confidence_label(cls, value: Any) -> Any:
+        """Accept "High" or "moderate"; never inflate an unrecognised label.
 
-class ResearchDoc(BaseModel):
+        A label the model made up is not evidence of confidence, so it becomes
+        ``unverified`` rather than defaulting to ``medium`` and looking checked.
+        """
+        if value is None:
+            return "medium"
+        lowered = str(value).strip().lower()
+        if lowered in {"high", "medium", "low", "unverified"}:
+            return lowered
+        if lowered in {"moderate", "mid", "med"}:
+            return "medium"
+        if lowered in {"very high", "strong", "confirmed"}:
+            return "high"
+        if lowered in {"weak", "speculative", "opinion"}:
+            return "low"
+        return "unverified"
+
+
+class ResearchDoc(ProviderModel):
     central_question: str
     audience: str
     thesis: str
@@ -40,7 +117,7 @@ class ResearchDoc(BaseModel):
     notice: str | None = None
 
 
-class ScriptSection(BaseModel):
+class ScriptSection(ProviderModel):
     heading: str
     kind: Literal[
         "hook", "context", "question", "background", "explanation", "example",
@@ -50,7 +127,7 @@ class ScriptSection(BaseModel):
     research_refs: list[str] = Field(default_factory=list)
 
 
-class ScriptDoc(BaseModel):
+class ScriptDoc(ProviderModel):
     title: str
     hook: str
     sections: list[ScriptSection] = Field(min_length=1)
@@ -60,7 +137,7 @@ class ScriptDoc(BaseModel):
     notice: str | None = None
 
 
-class TacticalDiagram(BaseModel):
+class TacticalDiagram(ProviderModel):
     type: str
     labels: list[str] = Field(default_factory=list)
 
@@ -78,7 +155,9 @@ def flatten_text(value: Any) -> Any:
     """
     if value is None or isinstance(value, str):
         return value
-    if isinstance(value, (int, float, bool)):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
         return str(value)
     if isinstance(value, list):
         return " · ".join(part for part in (flatten_text(item) for item in value) if part)
@@ -175,7 +254,7 @@ class ImageScore(BaseModel):
     total: float = 0
 
 
-class ImageInspection(BaseModel):
+class ImageInspection(ProviderModel):
     score: ImageScore
     critical_defects: list[str] = Field(default_factory=list)
     # Not every stray mark is fatal. A jersey number or a scribble on a chart is a
@@ -196,7 +275,7 @@ class VideoCheck(BaseModel):
     detail: str
 
 
-class VideoInspection(BaseModel):
+class VideoInspection(ProviderModel):
     verdict: Literal["PASS", "PASS_WITH_WARNINGS", "FAIL"]
     score: float = 0
     checks: list[VideoCheck] = Field(default_factory=list)
