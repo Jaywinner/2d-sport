@@ -251,6 +251,20 @@ for, not thrown away; use "major" only when the marks are large, legible and par
 the composition, and "none" when the frame is clean. Reward what the scene asked
 for: a top-down tactical diagram is meant to be a diagram, not a photograph.
 
+WHAT THIS ARTWORK IS NOT RESPONSIBLE FOR
+The animation layer draws the typography on top of this still: the on-screen
+heading, captions, stat counters, score lines, timelines, ribbons and goal tallies.
+The illustration is one layer, not the finished frame. So:
+- A missing stat counter, caption, headline, timeline or number is not a
+  scene-accuracy deduction. Judge whether the picture carries the idea.
+- Numerals or letters the illustrator invented are a text artifact, scored under
+  technical and art_direction and reported in text_artifacts. Never compare them
+  with the script's figures and never deduct scene_accuracy because they differ.
+- A diagram's shirt numbers and label chips are the house convention for marking
+  players and zones, not claims about the statistics in the narration.
+Judge the drawing: who is in it, what they are doing, where they are, and whether
+the frame communicates the intended meaning.
+
 Set passed=true only when total >= 90, critical_defects is empty, and
 text_artifact_severity is not "major".
 Be specific in feedback: what is wrong and what to change in the next attempt.

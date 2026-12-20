@@ -11,6 +11,8 @@ Rules enforced here (not in the UI):
 
 from __future__ import annotations
 
+import logging
+
 import io
 import json
 import uuid
@@ -60,6 +62,8 @@ def last_rejection_feedback(ctx: StageContext, scene_id: str) -> str | None:
     return row["feedback"] if row and row["feedback"] else None
 
 
+logger = logging.getLogger(__name__)
+
 _CRITERIA = (
     "scene_accuracy",
     "composition",
@@ -68,6 +72,36 @@ _CRITERIA = (
     "art_direction",
     "technical",
 )
+
+
+def _rescale_criteria(raw: dict[str, Any]) -> dict[str, Any]:
+    """Accept a rubric scored out of ten or as a fraction, not only out of a hundred.
+
+    Instruct models drift on the scale even when the schema says 0-100: the same
+    prompt asked for six criteria returned them as 8/10 on one model. Reading 8 as
+    8/100 would block a good illustration, so an all-low rubric is scaled up and
+    the fact is logged rather than hidden.
+    """
+    scored = (raw or {}).get("score")
+    if not isinstance(scored, dict):
+        return raw
+    values = [scored.get(name) for name in _CRITERIA]
+    if not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in values):
+        return raw
+    highest = max(values)
+    if highest <= 0:
+        return raw
+    if highest <= 1:
+        factor = 100.0
+    elif highest <= 10:
+        factor = 10.0
+    else:
+        return raw
+    logger.info("Inspection scored out of %g; scaled to 100", 1 / factor * 100)
+    return {
+        **raw,
+        "score": {**scored, **{name: value * factor for name, value in zip(_CRITERIA, values)}},
+    }
 
 
 def _normalise_inspection(raw: dict[str, Any], threshold: float) -> ImageInspection:
@@ -80,6 +114,7 @@ def _normalise_inspection(raw: dict[str, Any], threshold: float) -> ImageInspect
         raise ProviderError(
             "Inspection reply omitted criteria: " + ", ".join(missing), retryable=True
         )
+    raw = _rescale_criteria(raw)
     inspection = ImageInspection.model_validate(raw)
     score = inspection.score
     computed = round(

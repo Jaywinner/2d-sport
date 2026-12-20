@@ -7,6 +7,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
+from .. import runtime_config
 from ..providers.base import ProviderBundle
 from ..providers.budgeted import budgeted_bundle
 from ..security import iso
@@ -41,7 +42,7 @@ class StageContext:
         # Every metered call goes through the ledger and the reply cache, so a
         # resumed episode does not pay twice for work it already has.
         self.providers = budgeted_bundle(
-            self.conn, self.providers, self.settings.ai_caps(), episode_id=self.episode_id
+            self.conn, self.providers, runtime_config.ai_caps(), episode_id=self.episode_id
         )
 
     # -- episode helpers -------------------------------------------------------

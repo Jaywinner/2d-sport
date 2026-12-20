@@ -217,6 +217,27 @@ which covers a documentary's illustrations at the default model.
 `IMAGE_PROVIDER=offline` is also valid — useful for testing narration and vision
 without spending image quota.
 
+### When the Gemini text quota is spent
+
+Gemini's free tier meters text requests per day, and research, script and
+storyboard are the stages that spend them. Workers AI can carry all of that on the
+same daily Neuron allowance, leaving Gemini for the voice alone:
+
+```bash
+TEXT_PROVIDER=cloudflare          # research, script, storyboard
+VISION_PROVIDER=cloudflare        # image inspection
+IMAGE_PROVIDER=cloudflare         # illustrations
+TTS_PROVIDER=gemini               # narration stays on Gemini TTS
+CLOUDFLARE_TEXT_MODEL=@cf/openai/gpt-oss-120b
+CLOUDFLARE_VISION_MODEL=@cf/meta/llama-4-scout-17b-16e-instruct
+```
+
+The settings screen has the same split as a single button: *Cloudflare for words
+& pictures, Gemini for voice*. Two notes on the vision model: it must accept image
+parts, and models behind a licence agreement (Meta's `llama-3.2-11b-vision`) are
+refused with an explanation rather than accepted — agreeing to a licence is your
+decision, not the studio's. `llama-4-scout` needs no agreement.
+
 Each capability has its own override, which is what makes a half-spent free tier
 usable. Gemini's free tier meters text requests per day (20 for the flash models at
 the time of writing) and answers `429` with a retry delay once that is gone, while

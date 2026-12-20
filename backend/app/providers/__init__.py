@@ -20,7 +20,7 @@ from __future__ import annotations
 from .. import runtime_config
 from ..settings import get_settings
 from .base import ProviderBundle
-from .cloudflare import build_cloudflare_image_provider
+from .cloudflare import build_cloudflare_providers
 from .local import build_local_text_provider
 from .piper import build_piper_tts
 from .pollinations import build_pollinations_providers
@@ -36,6 +36,8 @@ def _selection() -> tuple[str, ...]:
     # Dashboard overrides are included here, and the credential fingerprint is part
     # of the key, so pasting a new API key rebuilds the providers instead of reusing
     # a client holding the old one.
+    gemini = runtime_config.gemini_config()
+    cloudflare = runtime_config.cloudflare_config()
     return (
         runtime_config.provider_mode(),
         runtime_config.capability("text"),
@@ -43,6 +45,15 @@ def _selection() -> tuple[str, ...]:
         runtime_config.capability("image"),
         runtime_config.capability("tts"),
         runtime_config.credential_fingerprint(),
+        # Model names belong in the key too: without them a model changed on the
+        # dashboard kept the old provider until the process restarted.
+        gemini.text_model,
+        gemini.vision_model,
+        gemini.image_model,
+        gemini.tts_model,
+        cloudflare.text_model,
+        cloudflare.vision_model,
+        cloudflare.model,
     )
 
 
@@ -76,12 +87,14 @@ def _build(kind: str):
         # The studio's own illustrator. Only meaningful in the image slot.
         offline = build_offline_providers()
         return (offline[0], offline[1], build_vector_image_provider(), offline[3])
-    if kind in {"offline", "cloudflare"}:
-        # Workers AI serves images only; the rest of the tuple is a stand-in that is
-        # never selected unless the image capability asks for it.
+    if kind == "cloudflare":
+        # Workers AI serves words, pictures and the inspector; narration stays with
+        # whichever provider the tts capability selects.
+        return build_cloudflare_providers(runtime_config.cloudflare_config())
+    if kind == "offline":
         return build_offline_providers()
     raise ValueError(
-        f"Unknown provider {kind!r}: use gemini, cloudflare (images), pollinations, "
+        f"Unknown provider {kind!r}: use gemini, cloudflare, pollinations, "
         "vector (images), local, free or offline"
     )
 
@@ -92,7 +105,7 @@ def get_providers() -> ProviderBundle:
     if _bundle is not None and _bundle_key == key:
         return _bundle
 
-    mode, text_kind, vision_kind, image_kind, tts_kind, _fingerprint = key
+    mode, text_kind, vision_kind, image_kind, tts_kind = key[:5]
     built: dict[str, tuple] = {}
 
     def vendor(kind: str) -> tuple:
@@ -102,11 +115,8 @@ def get_providers() -> ProviderBundle:
 
     text = vendor(text_kind)[0]
     vision = vendor(vision_kind)[1]
+    image = vendor(image_kind)[2]
     tts = vendor(tts_kind)[3]
-    if image_kind == "cloudflare":
-        image = build_cloudflare_image_provider(runtime_config.cloudflare_config())
-    else:
-        image = vendor(image_kind)[2]
 
     _bundle = ProviderBundle(mode=mode, text=text, vision=vision, image=image, tts=tts)
     _bundle_key = key
@@ -124,19 +134,22 @@ def provider_status() -> dict:
     bundle = get_providers()
     gemini = runtime_config.gemini_config()
     image_is_cloudflare = bundle.image.name == "cloudflare"
+    cloudflare = runtime_config.cloudflare_config()
     vision_is_rules = bundle.has_rule_based_vision
     return {
         "mode": bundle.mode,
         "simulated": bundle.is_simulated,
         "providers": bundle.describe(),
         "models": {
-            "text": gemini.text_model,
-            "vision": gemini.vision_model,
-            "image": (
-                runtime_config.cloudflare_config().model
-                if image_is_cloudflare
-                else gemini.image_model
+            "text": (
+                cloudflare.text_model if bundle.text.name == "cloudflare" else gemini.text_model
             ),
+            "vision": (
+                cloudflare.vision_model
+                if bundle.vision.name == "cloudflare"
+                else gemini.vision_model
+            ),
+            "image": cloudflare.model if image_is_cloudflare else gemini.image_model,
             "tts": gemini.tts_model,
             "tts_voice": gemini.tts_voice,
         },

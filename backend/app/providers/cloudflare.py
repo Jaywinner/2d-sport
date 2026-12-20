@@ -22,6 +22,7 @@ scene brief and the style tail survive, the middle is trimmed.
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import time
 from typing import Any
@@ -29,7 +30,14 @@ from typing import Any
 import httpx
 
 from ..settings import CloudflareImageConfig
-from .base import GeneratedImage, ImageProvider, ProviderError, ProviderUnavailable
+from .base import (
+    GeneratedImage,
+    ImageProvider,
+    ProviderError,
+    ProviderUnavailable,
+    TextProvider,
+    VisionProvider,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -186,10 +194,7 @@ class CloudflareImageProvider(ImageProvider):
             if response.status_code == 429:
                 if owns_client:
                     client.close()
-                raise ProviderUnavailable(
-                    "Cloudflare Workers AI rate limit or daily Neuron allowance reached.",
-                    reason="quota",
-                )
+                raise ProviderUnavailable(_quota_message(_error_detail(response)), reason="quota")
             if response.status_code >= 400:
                 if owns_client:
                     client.close()
@@ -351,3 +356,358 @@ def build_cloudflare_image_provider(
     config: CloudflareImageConfig, client: httpx.Client | None = None
 ) -> ImageProvider:
     return CloudflareImageProvider(config, client=client)
+
+
+# ------------------------------------------------------------------------ chat
+#
+# Workers AI also serves text and vision models on the same /ai/run endpoint, as
+# chat completions. That matters when a Gemini free tier is spent: research,
+# script and storyboard are the token-hungry stages, and a daily allowance of
+# Neurons keeps the studio producing while narration stays on Gemini TTS.
+#
+# Two behaviours shape this client:
+#
+# * ``response_format: {"type": "json_object"}`` is honoured by the instruct
+#   models but is a hint, not a guarantee, and reasoning models (gpt-oss) put
+#   their thinking in a separate field. JSON is therefore extracted from the
+#   content rather than trusted, and fences are stripped.
+# * ``max_tokens`` covers the reasoning tokens too, so a budget sized for the
+#   answer alone truncates mid-object. The floor keeps room for both.
+
+JSON_TOKEN_FLOOR = 4096
+# A ten-minute script is one large JSON object. Too small a ceiling truncates it
+# mid-object, and the largest value is capped because models reject a budget above
+# their context window.
+JSON_TOKEN_CEILING = 16384
+
+# Models that refuse to run until their licence is accepted in the Cloudflare
+# dashboard. Accepting one is a legal agreement, so the studio never does it and
+# reports exactly what the operator has to do.
+_AGREEMENT_MARKERS = ("Model Agreement", "you must submit the prompt 'agree'")
+
+# Cloudflare separates the two 429s only in the message body: a per-minute window
+# clears by itself, a spent daily Neuron allocation clears at midnight UTC. Telling
+# the operator "rate limit" when the day is gone sends them looking for the wrong
+# problem, so the body is read.
+_DAILY_ALLOCATION_MARKERS = ("daily free allocation", "neurons")
+
+
+def _strip_fences(text: str) -> str:
+    text = text.strip()
+    if text.startswith("```"):
+        first_newline = text.find("\n")
+        if first_newline != -1:
+            text = text[first_newline + 1 :]
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]
+    return text.strip()
+
+
+def _first_json_object(text: str) -> dict[str, Any]:
+    """Pull the first JSON object out of a reply that may be chatty.
+
+    Instruct models sometimes wrap the object in prose or in a fenced block, and a
+    truncated reply can still contain a smaller complete object. Both are handled
+    here so the caller sees either a dict or a precise error.
+    """
+    cleaned = _strip_fences(text)
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except ValueError:
+        pass
+
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(cleaned):
+        if char != "{":
+            continue
+        try:
+            value, _ = decoder.raw_decode(cleaned[index:])
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    raise ProviderError(
+        f"Cloudflare reply was not JSON: {cleaned[:200] or '(empty reply)'}"
+    )
+
+
+class CloudflareChatProvider(TextProvider):
+    """Text/JSON reasoning on Workers AI."""
+
+    name = "cloudflare"
+
+    def __init__(self, config: CloudflareImageConfig, client: httpx.Client | None = None) -> None:
+        self.config = config
+        self._client = client
+
+    @property
+    def model(self) -> str:
+        return self.config.text_model
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "provider": self.name,
+            "model": self.config.text_model,
+            "metered": self.metered,
+            "free_tier": "10,000 Neurons/day on the Workers Free plan",
+        }
+
+    def generate_json(
+        self,
+        prompt: str,
+        *,
+        schema: dict[str, Any],
+        system: str | None = None,
+        model: str | None = None,
+        max_output_tokens: int | None = None,
+    ) -> dict[str, Any]:
+        instruction = (
+            "Reply with a single JSON object and nothing else. It must satisfy this "
+            f"JSON Schema:\n{json.dumps(schema, separators=(',', ':'))}"
+        )
+        messages = _messages(prompt, system=system, instruction=instruction)
+        content = self._chat(
+            model or self.config.text_model,
+            messages,
+            max_tokens=_budget(max_output_tokens),
+        )
+        return _first_json_object(content)
+
+    def generate_text(
+        self,
+        prompt: str,
+        *,
+        system: str | None = None,
+        model: str | None = None,
+        max_output_tokens: int | None = None,
+    ) -> str:
+        messages = _messages(prompt, system=system)
+        return self._chat(
+            model or self.config.text_model, messages, max_tokens=_budget(max_output_tokens)
+        ).strip()
+
+    def _chat(
+        self, model: str, messages: list[dict[str, Any]], *, max_tokens: int
+    ) -> str:
+        if not self.config.configured:
+            raise ProviderUnavailable(
+                "Cloudflare Workers AI credentials are missing: set CLOUDFLARE_ACCOUNT_ID "
+                "and CLOUDFLARE_API_TOKEN.",
+                reason="credentials",
+            )
+        body: dict[str, Any] = {
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+        }
+        endpoint = (
+            f"{self.config.base_url.rstrip('/')}/accounts/{self.config.account_id}"
+            f"/ai/run/{model}"
+        )
+        headers = {"Authorization": f"Bearer {self.config.api_token}"}
+
+        client = self._client or httpx.Client(timeout=self.config.timeout)
+        try:
+            response = _post_with_one_retry(client, endpoint, headers, body)
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"Cloudflare Workers AI request failed: {exc}") from exc
+        finally:
+            if self._client is None:
+                client.close()
+
+        _raise_for_status(response)
+        payload = response.json()
+        choices = ((payload.get("result") or {}).get("choices")) or []
+        if not choices:
+            raise ProviderError(f"Cloudflare returned no completion: {str(payload)[:200]}")
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if isinstance(content, list):  # some models answer with content parts
+            content = "".join(
+                part.get("text", "") if isinstance(part, dict) else str(part)
+                for part in content
+            )
+        if not content:
+            raise ProviderError("Cloudflare returned an empty completion")
+        return str(content)
+
+
+class CloudflareVisionProvider(VisionProvider):
+    """Image inspection on Workers AI: the inspector, not the illustrator."""
+
+    name = "cloudflare"
+
+    def __init__(self, config: CloudflareImageConfig, client: httpx.Client | None = None) -> None:
+        self.config = config
+        self._client = client
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "provider": self.name,
+            "model": self.config.vision_model,
+            "metered": self.metered,
+        }
+
+    def inspect_image(
+        self,
+        image: bytes,
+        *,
+        mime_type: str,
+        prompt: str,
+        schema: dict[str, Any],
+        system: str | None = None,
+        model: str | None = None,
+    ) -> dict[str, Any]:
+        if not self.config.configured:
+            raise ProviderUnavailable(
+                "Cloudflare Workers AI credentials are missing: set CLOUDFLARE_ACCOUNT_ID "
+                "and CLOUDFLARE_API_TOKEN.",
+                reason="credentials",
+            )
+        chosen = model or self.config.vision_model
+        instruction = (
+            "Reply with a single JSON object and nothing else. It must satisfy this "
+            f"JSON Schema:\n{json.dumps(schema, separators=(',', ':'))}"
+        )
+        encoded = base64.b64encode(image).decode()
+        parts = [
+            {"type": "text", "text": f"{instruction}\n\n{prompt}"},
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:{mime_type or 'image/png'};base64,{encoded}"},
+            },
+        ]
+        messages: list[dict[str, Any]] = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": parts})
+
+        body = {
+            "messages": messages,
+            "max_tokens": JSON_TOKEN_FLOOR,
+            "response_format": {"type": "json_object"},
+        }
+        endpoint = (
+            f"{self.config.base_url.rstrip('/')}/accounts/{self.config.account_id}"
+            f"/ai/run/{chosen}"
+        )
+        headers = {"Authorization": f"Bearer {self.config.api_token}"}
+
+        client = self._client or httpx.Client(timeout=self.config.timeout)
+        try:
+            response = _post_with_one_retry(client, endpoint, headers, body)
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"Cloudflare Workers AI request failed: {exc}") from exc
+        finally:
+            if self._client is None:
+                client.close()
+
+        _raise_for_status(response)
+        payload = response.json()
+        choices = ((payload.get("result") or {}).get("choices")) or []
+        if not choices:
+            raise ProviderError(f"Cloudflare returned no inspection: {str(payload)[:200]}")
+        content = (choices[0].get("message") or {}).get("content") or ""
+        if isinstance(content, list):
+            content = "".join(
+                part.get("text", "") if isinstance(part, dict) else str(part)
+                for part in content
+            )
+        return _first_json_object(str(content))
+
+
+def _budget(requested: int | None) -> int:
+    """Token budget for a chat call: never below the floor, never above the ceiling."""
+    return min(max(requested or 0, JSON_TOKEN_FLOOR), JSON_TOKEN_CEILING)
+
+
+def _messages(
+    prompt: str, *, system: str | None, instruction: str | None = None
+) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    text = f"{instruction}\n\n{prompt}" if instruction else prompt
+    messages.append({"role": "user", "content": text})
+    return messages
+
+
+def _post_with_one_retry(
+    client: httpx.Client, endpoint: str, headers: dict[str, str], body: dict[str, Any]
+) -> httpx.Response:
+    """POST once, and once more if the per-minute window is full.
+
+    Workers AI meters requests per minute as well as Neurons per day. A paced retry
+    rides out the minute window; a spent daily allowance still blocks, because the
+    second 429 is reported rather than waited on.
+    """
+    response = client.post(endpoint, headers=headers, json=body)
+    if response.status_code == 429:
+        time.sleep(_retry_delay(response))
+        response = client.post(endpoint, headers=headers, json=body)
+    return response
+
+
+def _quota_message(detail: str) -> str:
+    """Name which 429 this is, because the two have different answers."""
+    lowered = detail.lower()
+    if any(marker in lowered for marker in _DAILY_ALLOCATION_MARKERS):
+        return (
+            "Cloudflare Workers AI daily free allocation is spent (10,000 Neurons on the "
+            "Workers Free plan). It resets at 00:00 UTC. The studio will not move to a paid "
+            f"plan on its own. Detail: {detail}"
+        )
+    return f"Cloudflare Workers AI rate limit reached; it clears within a minute. Detail: {detail}"
+
+
+def _raise_for_status(response: httpx.Response) -> None:
+    if response.status_code < 400:
+        return
+    detail = _error_detail(response)
+    if response.status_code in (401, 403):
+        if any(marker in detail for marker in _AGREEMENT_MARKERS):
+            raise ProviderUnavailable(
+                "Cloudflare requires a licence agreement for this model before it can "
+                "run. Accept it in the Cloudflare dashboard (Workers AI → Models), or "
+                "choose a model without a gate. The studio will not accept a licence "
+                f"on your behalf. Detail: {detail}",
+                reason="agreement",
+            )
+        raise ProviderUnavailable(
+            "Cloudflare rejected the credentials. Check CLOUDFLARE_API_TOKEN has "
+            "Workers AI permission and CLOUDFLARE_ACCOUNT_ID is correct.",
+            reason="credentials",
+        )
+    if response.status_code == 429:
+        raise ProviderUnavailable(_quota_message(detail), reason="quota")
+    raise ProviderError(
+        f"Cloudflare Workers AI returned {response.status_code}: {detail}",
+        retryable=response.status_code >= 500,
+    )
+
+
+def build_cloudflare_chat_provider(
+    config: CloudflareImageConfig, client: httpx.Client | None = None
+) -> TextProvider:
+    return CloudflareChatProvider(config, client=client)
+
+
+def build_cloudflare_vision_provider(
+    config: CloudflareImageConfig, client: httpx.Client | None = None
+) -> VisionProvider:
+    return CloudflareVisionProvider(config, client=client)
+
+
+def build_cloudflare_providers(config: CloudflareImageConfig) -> tuple:
+    """Text, vision and image all on Workers AI; TTS left to whoever is selected."""
+    from .offline import build_offline_providers
+
+    offline = build_offline_providers()
+    return (
+        build_cloudflare_chat_provider(config),
+        build_cloudflare_vision_provider(config),
+        build_cloudflare_image_provider(config),
+        offline[3],
+    )

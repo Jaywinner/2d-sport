@@ -30,6 +30,8 @@ MODE_KEYS = {"provider_mode", "text_provider", "vision_provider", "image_provide
 MODEL_KEYS = {
     "cloudflare_account_id",
     "cloudflare_image_model",
+    "cloudflare_text_model",
+    "cloudflare_vision_model",
     "gemini_text_model",
     "gemini_vision_model",
     "gemini_image_model",
@@ -99,6 +101,22 @@ def capability(kind: str) -> str:
     return overrides().get(f"{kind}_provider") or getattr(get_settings(), f"{kind}_provider") or provider_mode()
 
 
+def ai_caps() -> dict[str, int]:
+    """Daily AI caps, with the local guard lifted where the vendor meters Neurons.
+
+    The caps exist to stop the studio before a small free tier refuses it. Workers
+    AI meters Neurons for a whole day and answers 429 when they are gone, so a
+    second local cap only turns a workable allowance into a blocked episode: a
+    twenty-scene episode needs twenty inspections and one more call per retry.
+    Narration keeps its cap, because Gemini TTS counts requests, not neurons.
+    """
+    caps = dict(get_settings().ai_caps())
+    for kind in ("text", "vision", "image"):
+        if capability(kind) == "cloudflare":
+            caps[kind] = 0
+    return caps
+
+
 def gemini_api_key() -> str | None:
     return secrets_store.get("gemini_api_key") or get_settings().gemini.api_key
 
@@ -149,6 +167,10 @@ def cloudflare_config() -> CloudflareImageConfig:
         changes["account_id"] = values["cloudflare_account_id"]
     if values.get("cloudflare_image_model"):
         changes["model"] = values["cloudflare_image_model"]
+    if values.get("cloudflare_text_model"):
+        changes["text_model"] = values["cloudflare_text_model"]
+    if values.get("cloudflare_vision_model"):
+        changes["vision_model"] = values["cloudflare_vision_model"]
     return dataclasses.replace(base, **changes)
 
 
@@ -198,6 +220,14 @@ def describe() -> dict[str, Any]:
             "model": cloudflare_config().model,
             "model_source": (
                 "dashboard" if values.get("cloudflare_image_model") else "environment"
+            ),
+            "text_model": cloudflare_config().text_model,
+            "text_model_source": (
+                "dashboard" if values.get("cloudflare_text_model") else "environment"
+            ),
+            "vision_model": cloudflare_config().vision_model,
+            "vision_model_source": (
+                "dashboard" if values.get("cloudflare_vision_model") else "environment"
             ),
         },
         "password": {

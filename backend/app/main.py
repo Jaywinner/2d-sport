@@ -301,6 +301,8 @@ class ProviderSettingsRequest(BaseModel):
     clear_key: bool = False
     cloudflare_account_id: str | None = None
     cloudflare_image_model: str | None = None
+    cloudflare_text_model: str | None = None
+    cloudflare_vision_model: str | None = None
     cloudflare_api_token: str | None = None
     clear_cloudflare_token: bool = False
 
@@ -931,6 +933,8 @@ def update_provider_settings(
         "gemini_tts_voice",
         "cloudflare_account_id",
         "cloudflare_image_model",
+        "cloudflare_text_model",
+        "cloudflare_vision_model",
     ):
         value = getattr(payload, key)
         if value is not None:
@@ -1207,7 +1211,7 @@ def quota_detail(user: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]
     """Today's AI spend against the studio's own caps, and when they reset."""
     settings = get_settings()
     with connect() as conn:
-        ledger = quota.Ledger(conn, settings.ai_caps())
+        ledger = quota.Ledger(conn, runtime_config.ai_caps())
         usage = [
             {"kind": item.kind, "spent": item.spent, "cap": item.cap, "remaining": item.remaining}
             for item in ledger.usage()

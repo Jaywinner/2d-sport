@@ -86,6 +86,10 @@ type ProviderDetail = {
       token_hint: string | null;
       model: string;
       model_source: string;
+      text_model: string;
+      text_model_source: string;
+      vision_model: string;
+      vision_model_source: string;
     };
     password: {from_dashboard: boolean; source: string};
   };
@@ -121,6 +125,8 @@ export default function AdminPage() {
   const [testing, setTesting] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
   const [cfAccount, setCfAccount] = useState('');
+  const [cfTextModel, setCfTextModel] = useState('');
+  const [cfVisionModel, setCfVisionModel] = useState('');
   const [cfToken, setCfToken] = useState('');
   const [cfModel, setCfModel] = useState('');
   const [cfTest, setCfTest] = useState<TestResult | null>(null);
@@ -148,6 +154,8 @@ export default function AdminPage() {
       setAudit(auditData.entries);
       setModels(providerData.settings.gemini.models);
       setCfModel((current) => current || providerData.settings.cloudflare.model);
+      setCfTextModel((current) => current || providerData.settings.cloudflare.text_model);
+      setCfVisionModel((current) => current || providerData.settings.cloudflare.vision_model);
       setCfAccount((current) => current || providerData.settings.cloudflare.account_id);
       setError(null);
     } catch (err) {
@@ -292,6 +300,7 @@ export default function AdminPage() {
   const gemini = providers?.settings.gemini;
   const cloudflare = providers?.settings.cloudflare;
   const imageProvider = providers?.settings.capabilities.image ?? 'offline';
+  const capability = (kind: string) => providers?.settings.capabilities[kind] ?? 'offline';
   const mode = providers?.settings.provider_mode ?? 'offline';
 
   return (
@@ -438,6 +447,71 @@ export default function AdminPage() {
             free allowance measured in Neurons. Nothing is charged beyond the free plan.
           </p>
 
+          <div className="mt-4 rounded-md bg-cream/70 p-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[0.65rem] font-bold uppercase tracking-[0.14em] text-navy/50">
+                Words &amp; inspection
+              </span>
+              <span className="text-xs text-navy/60">
+                research with {capability('text')}, inspecting with {capability('vision')}
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                className="btn btn-primary"
+                disabled={savingKey}
+                onClick={() =>
+                  saveCloudflare({
+                    text_provider: 'cloudflare',
+                    vision_provider: 'cloudflare',
+                    image_provider: 'cloudflare',
+                    tts_provider: 'gemini',
+                  })
+                }
+              >
+                Cloudflare for words &amp; pictures, Gemini for voice
+              </button>
+            </div>
+            <p className="text-xs text-navy/50 mt-2">
+              Use this when a Gemini free tier is spent. Workers AI carries research, script,
+              storyboard and image inspection on one daily Neuron allowance; narration stays on
+              Gemini TTS, whose free tier is metered separately.
+            </p>
+            {(
+              [
+                ['text', 'Research'],
+                ['vision', 'Inspection'],
+                ['tts', 'Voice'],
+              ] as const
+            ).map(([capabilityKey, label]) => (
+              <div key={capabilityKey} className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="text-xs text-navy/60 w-20">{label}</span>
+                {(
+                  [
+                    ['', 'Auto'],
+                    ['cloudflare', 'Cloudflare'],
+                    ['gemini', 'Gemini'],
+                  ] as const
+                )
+                  .filter(([value]) => value !== 'cloudflare' || capabilityKey !== 'tts')
+                  .map(([value, buttonLabel]) => (
+                    <button
+                      key={buttonLabel}
+                      className={
+                        capability(capabilityKey) === (value || mode)
+                          ? 'btn btn-primary'
+                          : 'btn btn-ghost'
+                      }
+                      disabled={savingKey}
+                      onClick={() => saveCloudflare({[`${capabilityKey}_provider`]: value})}
+                    >
+                      {buttonLabel}
+                    </button>
+                  ))}
+              </div>
+            ))}
+          </div>
+
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <label className="block">
               <span className="text-[0.62rem] uppercase tracking-[0.1em] text-navy/50">
@@ -470,18 +544,44 @@ export default function AdminPage() {
               />
             </label>
           </div>
-          <label className="block mt-2">
-            <span className="text-[0.62rem] uppercase tracking-[0.1em] text-navy/50">
-              Image model
-            </span>
-            <input
-              className="field w-full mt-1"
-              spellCheck={false}
-              placeholder="@cf/black-forest-labs/flux-1-schnell"
-              value={cfModel}
-              onChange={(event) => setCfModel(event.target.value)}
-            />
-          </label>
+          <div className="mt-2 grid gap-2 sm:grid-cols-3">
+            <label className="block">
+              <span className="text-[0.62rem] uppercase tracking-[0.1em] text-navy/50">
+                Text model
+              </span>
+              <input
+                className="field w-full mt-1"
+                spellCheck={false}
+                placeholder="@cf/openai/gpt-oss-120b"
+                value={cfTextModel}
+                onChange={(event) => setCfTextModel(event.target.value)}
+              />
+            </label>
+            <label className="block">
+              <span className="text-[0.62rem] uppercase tracking-[0.1em] text-navy/50">
+                Vision model
+              </span>
+              <input
+                className="field w-full mt-1"
+                spellCheck={false}
+                placeholder="@cf/meta/llama-4-scout-17b-16e-instruct"
+                value={cfVisionModel}
+                onChange={(event) => setCfVisionModel(event.target.value)}
+              />
+            </label>
+            <label className="block">
+              <span className="text-[0.62rem] uppercase tracking-[0.1em] text-navy/50">
+                Image model
+              </span>
+              <input
+                className="field w-full mt-1"
+                spellCheck={false}
+                placeholder="@cf/black-forest-labs/flux-1-schnell"
+                value={cfModel}
+                onChange={(event) => setCfModel(event.target.value)}
+              />
+            </label>
+          </div>
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               className="btn btn-primary"
@@ -493,6 +593,8 @@ export default function AdminPage() {
                 saveCloudflare({
                   cloudflare_account_id: cfAccount.trim(),
                   cloudflare_image_model: cfModel.trim(),
+                  cloudflare_text_model: cfTextModel.trim(),
+                  cloudflare_vision_model: cfVisionModel.trim(),
                   ...(cfToken.trim() ? {cloudflare_api_token: cfToken.trim()} : {}),
                   image_provider: 'cloudflare',
                 })

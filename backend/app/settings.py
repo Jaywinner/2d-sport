@@ -114,12 +114,32 @@ class CloudflareImageConfig:
         )
         or "@cf/black-forest-labs/flux-1-schnell"
     )
+    # Measured on this account: mistral-small writes a 320-word script section set
+    # in 8 s as valid JSON; gpt-oss spends its whole budget on reasoning and returns
+    # empty content; llama-3.3-70b-fp8-fast truncates to `{"sections":[{"}`.
+    text_model: str = field(
+        default_factory=lambda: _env(
+            "CLOUDFLARE_TEXT_MODEL", "@cf/mistralai/mistral-small-3.1-24b-instruct"
+        )
+        or "@cf/mistralai/mistral-small-3.1-24b-instruct"
+    )
+    # Vision needs a model that accepts image parts. llama-4-scout does and has no
+    # licence gate; Meta's llama-3.2 vision model does, and accepting an agreement
+    # is the operator's decision, so it is not the default.
+    vision_model: str = field(
+        default_factory=lambda: _env(
+            "CLOUDFLARE_VISION_MODEL", "@cf/meta/llama-4-scout-17b-16e-instruct"
+        )
+        or "@cf/meta/llama-4-scout-17b-16e-instruct"
+    )
     base_url: str = field(
         default_factory=lambda: _env("CLOUDFLARE_AI_BASE_URL", "https://api.cloudflare.com/client/v4")
         or "https://api.cloudflare.com/client/v4"
     )
     steps: int = field(default_factory=lambda: _env_int("CLOUDFLARE_IMAGE_STEPS", 4))
-    timeout: int = field(default_factory=lambda: _env_int("CLOUDFLARE_TIMEOUT", 120))
+    # Long-form generation (a ten-minute script) is a single slow call, so the read
+    # timeout has to outlast it; a hung image request still fails eventually.
+    timeout: int = field(default_factory=lambda: _env_int("CLOUDFLARE_TIMEOUT", 300))
 
     @property
     def configured(self) -> bool:

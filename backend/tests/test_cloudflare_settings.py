@@ -277,3 +277,97 @@ def test_a_saved_model_reaches_the_provider(env, client, db):
     assert get_providers().image.config.model == (
         "@cf/stabilityai/stable-diffusion-xl-base-1.0"
     )
+
+
+def test_the_split_the_operator_asked_for_is_one_call(env, client, db):
+    """Cloudflare for words, pictures and inspection; Gemini for voice only."""
+    from app.providers import get_providers, reset_provider_cache
+
+    signed = _signed_in(client)
+    response = signed.put(
+        "/api/admin/providers",
+        json={
+            "text_provider": "cloudflare",
+            "vision_provider": "cloudflare",
+            "image_provider": "cloudflare",
+            "tts_provider": "gemini",
+            "cloudflare_account_id": ACCOUNT,
+            "cloudflare_api_token": "cf-token-abcdefghijklmnopqrstuvwxyz0123456789",
+        },
+    )
+    assert response.status_code == 200, response.text
+    reset_provider_cache()
+    bundle = get_providers()
+    assert bundle.text.name == "cloudflare"
+    assert bundle.vision.name == "cloudflare"
+    assert bundle.image.name == "cloudflare"
+    assert bundle.tts.name == "gemini"
+    assert bundle.text.model.startswith("@cf/")
+
+
+def test_cloudflare_models_are_editable_and_typed(env, client, db):
+    signed = _signed_in(client)
+    saved = signed.put(
+        "/api/admin/providers",
+        json={
+            "cloudflare_text_model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            "cloudflare_vision_model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    cloudflare = saved.json()["settings"]["cloudflare"]
+    assert cloudflare["text_model"] == "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    assert cloudflare["text_model_source"] == "dashboard"
+    assert cloudflare["vision_model"] == "@cf/meta/llama-4-scout-17b-16e-instruct"
+
+
+def test_a_scored_rubric_is_read_on_the_scale_it_was_written(env, client, db):
+    """One model answered the six-criterion rubric out of ten; 8 must not mean 8/100."""
+    from app.pipeline.illustrations import _normalise_inspection
+
+    criteria = (
+        "scene_accuracy",
+        "composition",
+        "character_consistency",
+        "illustration_quality",
+        "art_direction",
+        "technical",
+    )
+    out_of_ten = {"score": {name: 9 for name in criteria}, "passed": True}
+    assert _normalise_inspection(out_of_ten, 90.0).score.total == 90.0
+    fraction = {"score": {name: 0.95 for name in criteria}, "passed": True}
+    assert _normalise_inspection(fraction, 90.0).score.total == 95.0
+    out_of_hundred = {"score": {name: 80 for name in criteria}, "passed": True}
+    assert _normalise_inspection(out_of_hundred, 90.0).score.total == 80.0
+
+
+def test_workers_ai_needs_no_second_daily_cap(env, client, db):
+    """A 20-scene episode needs 20 inspections; a local cap of 24 blocked it."""
+    from app import runtime_config
+
+    signed = _signed_in(client)
+    signed.put(
+        "/api/admin/providers",
+        json={
+            "text_provider": "cloudflare",
+            "vision_provider": "cloudflare",
+            "image_provider": "cloudflare",
+            "tts_provider": "gemini",
+        },
+    )
+    caps = runtime_config.ai_caps()
+    assert caps["text"] == 0 and caps["vision"] == 0 and caps["image"] == 0
+    # narration keeps its cap: Gemini TTS meters requests per day, not neurons
+    assert caps["tts"] > 0
+
+
+def test_gemini_capabilities_keep_their_local_budget(env, client, db):
+    from app import runtime_config
+
+    signed = _signed_in(client)
+    signed.put(
+        "/api/admin/providers",
+        json={"text_provider": "gemini", "vision_provider": "gemini", "image_provider": "gemini"},
+    )
+    caps = runtime_config.ai_caps()
+    assert caps["text"] > 0 and caps["vision"] > 0 and caps["image"] > 0

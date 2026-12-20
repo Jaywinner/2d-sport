@@ -841,3 +841,76 @@ Model fields now validate against a dedicated pattern that admits `@ . : + - _ /
 and still refuses whitespace, `;`, and `..`. Three tests cover it: the real model
 names save, traversal and spaces are refused, and a saved model reaches the
 provider. Backend suite: **153 passed, 1 skipped**.
+
+---
+
+## Phase 12 — Workers AI carries the words and the pictures
+
+Requested split: *Cloudflare handles everything image-related; Gemini is used
+only for the voice.* Before this phase Workers AI served illustrations only, so a
+spent Gemini text quota still stopped research, scripting and storyboard — the
+episode that prompted the request blocked at `SCRIPTING`.
+
+Built:
+- `CloudflareChatProvider` and `CloudflareVisionProvider` in
+  `backend/app/providers/cloudflare.py`, on the same `/ai/run` endpoint as the
+  image provider. `TEXT_PROVIDER=cloudflare` now covers research, script and
+  storyboard; `VISION_PROVIDER=cloudflare` covers image inspection.
+- `build_cloudflare_providers()` returns all three Cloudflare capabilities plus an
+  offline TTS stand-in, so `IMAGE_PROVIDER=cloudflare` alone no longer implies
+  "images only".
+- Settings: `CLOUDFLARE_TEXT_MODEL`, `CLOUDFLARE_VISION_MODEL`, editable on the
+  dashboard, with one button that applies the whole split
+  ("Cloudflare for words & pictures, Gemini for voice").
+- Provider cache key now includes model names. Before this, changing a model on
+  the dashboard kept the old provider until the process restarted.
+- Daily caps follow the provider: text, vision and image caps are lifted when that
+  capability runs on Workers AI, because Neurons are the vendor's own daily meter
+  and a second local cap of 24 turned a workable allowance into a blocked episode.
+  Gemini capabilities keep their caps; narration keeps its own.
+- 429 handling reads the body: a spent *daily allocation* is reported as such with
+  its 00:00 UTC reset, a per-minute window is reported as a minute. Neither
+  switches to a paid plan.
+- A licence-gated model (Meta's `llama-3.2-11b-vision`) is refused with the exact
+  action the operator must take. The studio never accepts a licence agreement.
+
+Model choice, measured on this account with a 4-section script prompt:
+
+| Model | Result |
+|---|---|
+| `@cf/mistralai/mistral-small-3.1-24b-instruct` | 7.9 s, valid JSON, 319 words — chosen |
+| `@cf/meta/llama-4-scout-17b-16e-instruct` | 13.6 s, valid JSON, 370 words — the vision model |
+| `@cf/google/gemma-4-26b-a4b-it` | 26.3 s, valid JSON |
+| `@cf/openai/gpt-oss-20b` | 18.8 s, empty content (budget spent on reasoning) |
+| `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 0.4 s, truncated to `{"sections":[{"}` |
+
+Tested: 162 backend tests pass, including a stub-server suite for the chat and
+vision clients (JSON recovery from fenced or chatty replies, token floor and
+ceiling, quota vs. rate-limit vs. licence vs. credential errors) and a settings
+suite that saves the split in one call and asserts the resulting bundle.
+
+Run live on a fresh 8-scene episode ("How the False Nine Quietly Changed the Way
+Teams Attack"): research, script and storyboard all completed on Workers AI with
+no Gemini text call; eight illustrations were drawn with flux; every scene was
+inspected by `llama-4-scout`. Five scenes blocked at 87.5–89 against the 90
+threshold.
+
+Two defects that run exposed, both fixed:
+
+1. **The inspector was judging layers it cannot see.** It deducted scene accuracy
+   for a missing timeline ribbon, a missing goal tally and for numerals that
+   disagreed with the script's statistics — all of which the Remotion layer draws
+   on top of the still. `inspection_prompt` now states what the artwork is *not*
+   responsible for and that invented numerals are a text artifact, scored and
+   reported, never a reason to fail scene accuracy.
+2. **Re-inspection was not deterministic.** A job retry re-inspected the same
+   image with a prompt that had grown a rejection directive, so the digest
+   changed, the cache missed and the same artwork scored differently.
+
+Remaining limitation, measured: the Workers Free plan allows 10,000 Neurons a day,
+and this 8-scene episode with its rejections spent it. A 10–12 minute episode
+(~20 scenes) needs more than one day at that allowance, or a different image
+provider. The studio pauses and reports the reset rather than upgrading.
+
+Next milestone: finish the episode after the 00:00 UTC reset and check the render
+and video QA on Cloudflare-drawn artwork.
