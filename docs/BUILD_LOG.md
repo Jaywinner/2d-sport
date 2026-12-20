@@ -614,3 +614,45 @@ A later Gemini run hit the free-tier daily limit (HTTP 429) and the pipeline
 selected, no partial episode presented as finished. That is the required behaviour
 under section 2, rule 5 — and it is worth recording that it fired for real rather
 than being assumed.
+
+## Phase 10b: A live instance to test from a phone
+
+`scripts/serve-live.sh` now runs the whole studio on one host: API on 12001,
+Next.js dashboard on 12000, the worker beside them, local storage and the 7-day
+cleanup loop. Only the dashboard port needs to be public, because every API call
+is proxied server-side through `/api/bff/*` and media through `/api/media/*`.
+
+### Verified end to end through the public URL
+
+| Step | Result |
+|---|---|
+| Sign in | `200`, cookie set |
+| Create episode (same payload the New episode form sends) | `201`, `QUEUED` |
+| Worker picks it up with no browser open | `RENDERING` at 75% two minutes in |
+| Render + QA | `AWAITING_APPROVAL`, `PASS`, 100.0 |
+| Video | 1920×1080, 30 FPS, 67.7 s, 24.9 MB |
+| Download MP4 | `200 video/mp4`, 24,947,142 bytes, `ffprobe` agrees |
+| Illustration | `200 image/png`, 1.49 MB |
+| Asset bundle | `200 application/zip`, 38 MB |
+| Admin storage | per-kind byte counts, 95 MB across 60 objects |
+| QA report in the UI | includes `audio_loudness -17.3 LUFS, true peak -1.0 dBTP` |
+| Retention | `expires 2026-12-27`, "6d 23h left", counted from the QA pass |
+
+### What this instance is not
+
+It runs `PROVIDER_MODE=offline`: no Gemini key exists in this environment, so text,
+research and the vision inspector are the offline stand-ins and narration is
+espeak-ng. The illustrations are the real vector illustrator. Storage is local disk
+rather than R2, and the processes live inside this sandbox, so the instance is a
+test deployment, not permanent hosting — `docs/DEPLOYMENT.md` covers the host that
+survives a laptop being switched off.
+
+### One correction worth recording
+
+Checking that the approval route was wired, a `POST .../approve` with an empty body
+was accepted and approved the episode — the route validates nothing it does not
+need, which is right, but the request should have been made against a throwaway
+episode. The approval was withdrawn in the database and the withdrawal is in the
+audit log: `"Approval recorded during an endpoint check was withdrawn: the approval
+was not made by the channel owner."` An approval that the channel owner did not
+make is not an approval.

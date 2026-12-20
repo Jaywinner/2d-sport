@@ -208,3 +208,30 @@ them:
 
 Treat those as the first things to smoke-test after you deploy, and record the
 results in `docs/BUILD_LOG.md`.
+
+## Running a test instance on one machine
+
+```bash
+cp .env.example .env.live         # or write the four lines you need
+#   PUBLIC_URL=https://<your-host>/
+#   ADMIN_EMAIL=you@example.com
+#   ADMIN_PASSWORD=<pick one>
+#   PROVIDER_MODE=offline
+npm --prefix frontend run build
+bash scripts/serve-live.sh
+```
+
+`serve-live.sh` starts the API on `API_PORT` (12001), the dashboard on `WEB_PORT`
+(12000) and the worker beside them, then waits. The worker is what makes an episode
+finish while your browser is closed, so do not stop the script after submitting a
+topic. Only `WEB_PORT` needs to be reachable from outside: the dashboard proxies
+every API call through `/api/bff/*` and every file through `/api/media/*`, both
+server-side, so the backend port and its token never reach the browser.
+
+Two caveats on a shared or ephemeral host:
+
+* Local storage lives under `backend/var/live`. If the host is rebuilt, the media
+  and the database go with it. Use R2 (`STORAGE_BACKEND=r2`) for anything you care
+  about keeping for the full seven days.
+* `PROVIDER_MODE=offline` needs `ffmpeg`, `ffprobe`, `espeak-ng`, `node` and `npx`
+  on the host. `scripts/preflight.py` checks them and tells you what is missing.
