@@ -749,3 +749,22 @@ server that speaks the Gemini response shape, so the request the client builds
 Paste a real Gemini key on the live dashboard, run **Test connection**, then
 generate the pilot episode with `provider_mode=gemini` and review the illustrations,
 narration and QA report that come back.
+
+### Correction: the key validator rejected valid keys
+
+The first version accepted only `^[A-Za-z0-9_-]{20,200}$` and told the operator
+"Google keys start with AIza". Both were wrong. Google AI Studio now also issues
+`AQ.Ab8RN6…` keys, which contain a dot, so a newly created project could not save a
+key at all and the error blamed the key.
+
+The check no longer guesses the format. It strips surrounding whitespace and quotes
+(a copy-paste habit, not an error), then rejects only what cannot be a key: anything
+with whitespace or control characters, anything under 20 or over 300 characters.
+Each case now says what is actually wrong. The dashboard no longer claims a prefix.
+
+Covered by `test_the_newer_key_format_is_accepted`,
+`test_a_key_pasted_with_quotes_or_a_newline_is_cleaned_not_rejected` and the
+sharpened malformed-key test. Verified on the live instance: an `AQ.…` key saves
+(`200`, hint `AQ.A…d1Fg`), a key with a stray space is refused with the space
+message, and **Test connection** then reaches Google and reports the rejected key
+truthfully rather than a format complaint.

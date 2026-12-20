@@ -293,7 +293,7 @@ export default function AdminPage() {
               name="gemini-api-key"
               autoComplete="off"
               spellCheck={false}
-              placeholder={gemini?.key_set ? 'Paste a new key to replace it' : 'AIza…'}
+              placeholder={gemini?.key_set ? 'Paste a new key to replace it' : 'Paste your API key'}
               value={apiKey}
               onChange={(event) => setApiKey(event.target.value)}
             />
@@ -320,8 +320,9 @@ export default function AdminPage() {
             ) : null}
           </div>
           <p className="text-xs text-navy/50 mt-2">
-            The test makes one real request, so a working key also proves the free-tier quota
-            is not exhausted. Nothing is charged by the test.
+            Any Google AI Studio key works, in either format (<code>AIza…</code> or{' '}
+            <code>AQ.…</code>). The test makes one real request, so a working key also proves
+            the free-tier quota is not exhausted. Nothing is charged by the test.
           </p>
         </div>
 

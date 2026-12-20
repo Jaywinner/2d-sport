@@ -175,7 +175,33 @@ def test_a_malformed_key_is_refused_before_it_is_stored(env, client, db):
         "/api/admin/providers", json={"gemini_api_key": "not a key with spaces"}
     )
     assert response.status_code == 422
+    assert "space or a line break" in response.json()["detail"]
     assert secrets_store.get("gemini_api_key") is None
+
+
+def test_the_newer_key_format_is_accepted(env, client, db):
+    """Google issues AQ.Ab8RN6… keys as well as the older AIzaSy… ones.
+
+    Rejecting a dot rejected every key from a newly created project, which looked
+    like a broken dashboard rather than a bad key.
+    """
+    from app import secrets_store
+
+    newer = "AQ.Ab8RN6JxK2mQ9pLd4Vt7Yb1Ns6Hc3Rf8Tg5Wz0Xe2Ui4Oa7Sd1Fg"
+    response = _signed_in(client).put("/api/admin/providers", json={"gemini_api_key": newer})
+    assert response.status_code == 200
+    assert secrets_store.get("gemini_api_key") == newer
+
+
+def test_a_key_pasted_with_quotes_or_a_newline_is_cleaned_not_rejected(env, client, db):
+    from app import secrets_store
+
+    pasted = '  "AQ.Ab8RN6JxK2mQ9pLd4Vt7Yb1Ns6Hc3Rf8Tg5Wz0Xe2Ui4Oa7Sd1Fg"\n'
+    response = _signed_in(client).put("/api/admin/providers", json={"gemini_api_key": pasted})
+    assert response.status_code == 200
+    assert secrets_store.get("gemini_api_key") == (
+        "AQ.Ab8RN6JxK2mQ9pLd4Vt7Yb1Ns6Hc3Rf8Tg5Wz0Xe2Ui4Oa7Sd1Fg"
+    )
 
 
 def test_changing_the_password_requires_the_current_one(env, client, db):

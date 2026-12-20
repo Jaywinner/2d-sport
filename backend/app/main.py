@@ -229,7 +229,45 @@ class ReviewRequest(BaseModel):
 
 
 _SETTING_VALUE = re.compile(r"^[A-Za-z0-9._:\-]+$")
-_API_KEY_VALUE = re.compile(r"^[A-Za-z0-9_\-]{20,200}$")
+
+
+def _clean_api_key(raw: str) -> str:
+    """Normalise a pasted key, rejecting only what cannot be a key.
+
+    Google issues more than one key format — the long-standing ``AIzaSy…`` form and
+    the newer ``AQ.Ab8RN6…`` form, which contains a dot — so the shape of the value
+    is not a reliable test. What matters is that it is one printable token: anything
+    with whitespace or control characters cannot travel in a header, and quoting or
+    trailing newlines from a copy-paste are removed rather than reported as an error.
+    """
+    value = (raw or "").strip().strip('"').strip("'").strip()
+    if not value:
+        return ""
+    if any(character.isspace() for character in value):
+        raise HTTPException(
+            status_code=422,
+            detail="The key contains a space or a line break. Paste it as one continuous "
+            "token, with nothing before or after it.",
+        )
+    if not value.isprintable():
+        raise HTTPException(
+            status_code=422,
+            detail="The key contains characters that cannot be sent to Google. "
+            "Copy it again from Google AI Studio.",
+        )
+    if len(value) < 20:
+        raise HTTPException(
+            status_code=422,
+            detail=f"That is only {len(value)} characters, which is too short for an API "
+            "key. Check that the whole key was copied.",
+        )
+    if len(value) > 300:
+        raise HTTPException(
+            status_code=422,
+            detail="That is longer than an API key can be. Check that nothing else was "
+            "pasted along with it.",
+        )
+    return value
 
 
 class ProviderSettingsRequest(BaseModel):
@@ -882,13 +920,7 @@ def update_provider_settings(
                 raise HTTPException(status_code=422, detail=f"Invalid value for {key}")
             changes[key] = value or None
 
-    api_key = (payload.gemini_api_key or "").strip()
-    if api_key and not _API_KEY_VALUE.match(api_key):
-        raise HTTPException(
-            status_code=422,
-            detail="That does not look like a Gemini API key: it should be a single "
-            "token with no spaces (Google keys start with AIza).",
-        )
+    api_key = _clean_api_key(payload.gemini_api_key or "")
 
     runtime_config.set_overrides(changes, actor=user["email"])
 
