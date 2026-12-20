@@ -23,6 +23,7 @@ from ..schemas import StoryboardDoc
 from ..security import iso
 from .context import StageContext
 from .illustrations import approved_illustration
+from .shots import extract_cues, plan_shots
 from .narration import narration_map
 
 # Just enough air after a line to let it land. Anything larger and the narration
@@ -47,7 +48,7 @@ def _camera_for(camera: str, duration: float) -> str:
     return "multi_shot" if _beats_for(duration) > 1 else camera
 # Bumped when the plan's shape or timing rules change, so a cached plan from an
 # older build is rebuilt instead of silently reused.
-PLAN_VERSION = 4
+PLAN_VERSION = 5
 
 
 class RenderError(RuntimeError):
@@ -80,6 +81,15 @@ def serve_directory(directory: str) -> tuple[http.server.ThreadingHTTPServer, st
     thread.start()
     port = server.server_address[1]
     return server, f"http://127.0.0.1:{port}"
+
+
+def _cues_for(scene: Any, duration: float) -> list[dict[str, Any]]:
+    """Cue cards for a scene, minus anything the scene's own label already says."""
+    label = " ".join((getattr(scene, "on_screen_text", None) or "").split()).lower()
+    cues = extract_cues(scene.narration, duration)
+    if not label:
+        return cues
+    return [cue for cue in cues if cue["text"].strip().lower() not in label]
 
 
 def build_render_plan(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str, Any]:
@@ -116,6 +126,8 @@ def build_render_plan(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str,
                 "animation": scene.animation,
                 "camera": _camera_for(scene.camera, duration),
                 "beats": _beats_for(duration),
+                "shots": plan_shots(scene.narration, duration, scene.camera),
+                "cues": _cues_for(scene, duration),
                 "on_screen_text": scene.on_screen_text,
                 "tactical_diagram": (
                     scene.tactical_diagram.model_dump() if scene.tactical_diagram else None
@@ -181,6 +193,8 @@ def render_episode(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str, An
                     "animation": scene["animation"],
                     "camera": scene["camera"],
                     "beats": scene.get("beats", 1),
+                    "shots": scene.get("shots", []),
+                    "cues": scene.get("cues", []),
                     "onScreenText": scene["on_screen_text"],
                     "tacticalDiagram": scene["tactical_diagram"],
                     "narration": scene["narration"],

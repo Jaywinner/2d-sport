@@ -1078,3 +1078,36 @@ A recycled sandbox keeps the workspace but loses system packages, so `ffmpeg` an
 restores only what is missing (apt packages, then the language dependencies) and runs
 the preflight, so a fresh container is one command. The venv is uv-built and ships no
 pip, so the script checks that the backend imports rather than assuming pip exists.
+
+## Cuts and cues (visuals that follow the narration)
+
+The episode was seven illustrations held for thirteen to thirty-five seconds each.
+The beats work fixed that for long scenes but every beat was still the same picture,
+and nothing on screen changed when the narration changed subject.
+
+Two things now derive from the narration itself, in `backend/app/pipeline/shots.py`:
+
+- **Shots.** The narration is split into sentences, each sentence gets a share of the
+  scene proportional to its length, and each share becomes a shot with its own framing
+  (wide, push, detail left, detail right, top). Framings are crops of the approved
+  illustration, so no new artwork is needed. Shots are held between 3.2 s and ~10 s,
+  a sentence too short to stand alone is carried by the shot before it, and the first
+  shot always opens wide.
+- **Cues.** Numbers, formations, names and tactical terms are lifted out of the
+  narration and placed at the fraction of the scene where the narrator says them. The
+  renderer shows each as an animated card for 2.8 s. A cue that repeats the scene's own
+  on-screen label is dropped, because printing a name twice in one frame looks like a
+  mistake.
+
+`remotion/src/Cues.tsx` holds the card and the tactical motion; `Scene.tsx` cuts on the
+shot list when one is present and falls back to the old camera moves when it is not, so
+older render plans still play. Render plans are version 5.
+
+Tactical terms also draw a passing pattern over the artwork — two legs, three nodes,
+drawn on with a dash offset. It is drawn over the illustration, not into it, so a term
+needs no new artwork to get motion.
+
+Tests: `tests/test_shots.py` covers sentence splitting (abbreviations, years), shot
+bounds, framing variety, single-shot scenes, cue timing and cue text. Two bugs were
+caught by those tests: a year ending a sentence was treated as a decimal, and a short
+opening sentence produced a 1.6 s flash cut.

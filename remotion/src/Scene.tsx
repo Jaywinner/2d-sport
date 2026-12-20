@@ -9,6 +9,7 @@ import {
 } from 'remotion';
 import {TacticalOverlay} from './TacticalOverlay';
 import {GRAIN_URL, tokensFor} from './style';
+import {CueCards, TacticalMotion, framingTransform, shotAt, type Cue, type Shot} from './Cues';
 
 export type SceneProps = {
   sceneId: string;
@@ -22,6 +23,8 @@ export type SceneProps = {
   tacticalDiagram?: {type: string; labels: string[]} | null;
   narration: string;
   style?: string;
+  shots?: Shot[];
+  cues?: Cue[];
 };
 
 type Palette = {
@@ -90,11 +93,24 @@ export const Scene: React.FC<SceneComponentProps> = ({
   total,
   brand,
   style,
+  shots,
+  cues,
 }) => {
   const tokens = tokensFor(style);
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const progress = Math.min(1, frame / Math.max(1, durationInFrames - 1));
+  const seconds = frame / fps;
+
+  // The narration decides the cut: each sentence gets its own framing, so the picture
+  // changes when the voice moves on instead of holding one image for the whole scene.
+  const current = shotAt(shots, seconds);
+  const transform = current
+    ? framingTransform(current.shot.framing, current.progress)
+    : cameraTransform(camera, progress, beats);
+  const termActive = Boolean(
+    cues?.some((cue) => cue.kind === 'term' && seconds >= cue.at_sec && seconds <= cue.at_sec + 2.8)
+  );
 
   const fadeFrames = Math.round(fps * 0.45);
   const fadeIn = interpolate(frame, [0, fadeFrames], [0, 1], {extrapolateRight: 'clamp'});
@@ -120,7 +136,7 @@ export const Scene: React.FC<SceneComponentProps> = ({
             height: '100%',
             objectFit: 'cover',
             filter: tokens.imageFilter,
-            transform: cameraTransform(camera, progress, beats),
+            transform,
           }}
         />
       </AbsoluteFill>
@@ -166,6 +182,9 @@ export const Scene: React.FC<SceneComponentProps> = ({
           </div>
         </div>
       ) : null}
+
+      <TacticalMotion active={termActive} seconds={seconds} accent={tokens.accent} />
+      <CueCards cues={cues} seconds={seconds} style={style} />
 
       {isDiagramScene ? (
         <TacticalOverlay
