@@ -36,21 +36,43 @@ class SceneBlocked(RuntimeError):
         self.scene_id = scene_id
 
 
-def approved_illustration(ctx: StageContext, scene_id: str) -> dict[str, Any] | None:
-    row = ctx.conn.execute(
+def approved_illustration(
+    ctx: StageContext, scene_id: str, prompt: str | None = None
+) -> dict[str, Any] | None:
+    """An approved illustration for this scene, drawn from the brief it still matches.
+
+    Reuse used to key on the scene alone, so a repaired brief still served the artwork
+    made from the broken one. Pass the prompt and only an image drawn from that prompt
+    counts; a prompt that has since changed is redrawn.
+    """
+    rows = ctx.conn.execute(
         "SELECT * FROM illustrations WHERE episode_id=? AND scene_id=? "
-        "AND status IN ('APPROVED','MANUAL_APPROVED') ORDER BY created_at DESC LIMIT 1",
+        "AND status IN ('APPROVED','MANUAL_APPROVED') ORDER BY created_at DESC",
         (ctx.episode_id, scene_id),
-    ).fetchone()
-    return dict(row) if row else None
+    ).fetchall()
+    for row in rows:
+        if prompt is None or (row["prompt"] or "").strip() == prompt.strip():
+            return dict(row)
+    return None
 
 
-def scene_attempts(ctx: StageContext, scene_id: str) -> int:
-    row = ctx.conn.execute(
+def scene_attempts(ctx: StageContext, scene_id: str, brief: str | None = None) -> int:
+    """Attempts spent on this scene's current brief.
+
+    Counted per brief, not per scene: a repaired brief used to inherit the three
+    failed attempts of the broken one and could never be drawn.
+    """
+    sql = (
         "SELECT COUNT(*) AS n FROM illustrations WHERE episode_id=? AND scene_id=? "
-        "AND correction_round=?",
-        (ctx.episode_id, scene_id, ctx.correction_round),
-    ).fetchone()
+        "AND correction_round=?"
+    )
+    params: list[Any] = [ctx.episode_id, scene_id, ctx.correction_round]
+    if brief:
+        # Retry prompts carry the inspection feedback after the brief, so the brief
+        # is a prefix of every attempt made against it.
+        sql += " AND prompt LIKE ?"
+        params.append(f"{brief.strip()}%")
+    row = ctx.conn.execute(sql, params).fetchone()
     return int(row["n"] or 0)
 
 
@@ -269,13 +291,14 @@ def _extension(mime_type: str) -> str:
 
 def generate_scene_illustration(ctx: StageContext, scene: dict[str, Any]) -> dict[str, Any]:
     scene_id = scene["scene_id"]
-    existing = approved_illustration(ctx, scene_id)
+    first_prompt = build_illustration_prompt(scene, feedback=None, attempt=1)
+    existing = approved_illustration(ctx, scene_id, first_prompt)
     if existing:
         return existing
 
     threshold = ctx.settings.image_score_threshold
     max_attempts = ctx.settings.max_image_attempts
-    attempts_done = scene_attempts(ctx, scene_id)
+    attempts_done = scene_attempts(ctx, scene_id, first_prompt)
     feedback = last_rejection_feedback(ctx, scene_id)
 
     while attempts_done < max_attempts:

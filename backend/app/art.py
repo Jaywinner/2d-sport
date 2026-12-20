@@ -48,14 +48,18 @@ renders, no gradient meshes, no drop shadows heavier than 12% opacity.
 # illustrator draws exactly this; anything else is a shot that does not exist, which
 # inspection rejects as a wrong shot. Keep this list and the illustrator's scene
 # table in step — tests/test_art.py enforces that.
+# Framing only. These sentences are appended to every brief, so anything that
+# describes *content* collides with the scene: a scene about one dejected supporter
+# on an empty pitch was told to draw "both teams in formation", and the illustrator
+# obeyed the shot instead of the story.
 SHOTS: dict[str, str] = {
-    "touchline": "a manager in a long coat watching from the touchline, stand and floodlit pitch behind him",
-    "stadium": "a floodlit stadium bowl and a wide pitch seen from the touchline",
-    "crowd": "a packed stand, a draped banner over the front rail and flags",
-    "board": "a tactics board with magnets, movement arrows and label chips",
-    "pitch": "the whole pitch from above with both teams in formation",
-    "press": "a manager at a press-conference table with two microphones",
-    "trophy": "a trophy on a plinth with confetti falling",
+    "touchline": "medium-wide framing along the touchline, the near pitch edge in frame",
+    "stadium": "wide establishing framing across the stadium bowl",
+    "crowd": "mid framing across the stand, the front rail in the foreground",
+    "board": "flat top-down framing of the board",
+    "pitch": "wide top-down framing of the pitch",
+    "press": "medium framing across the table",
+    "trophy": "centred close framing on the plinth",
 }
 
 

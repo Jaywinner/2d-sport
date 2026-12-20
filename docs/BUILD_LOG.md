@@ -1036,3 +1036,37 @@ which is where readable text has to come from anyway.
 Test: `test_a_diagram_is_asked_for_blank_labels_not_lettering`, and
 `test_the_prompt_does_not_forbid_what_the_illustrator_draws` now states the split
 between the two engines. Full suite passes.
+
+## A rendered episode, and what it exposed
+
+The first full episode to reach `AWAITING_APPROVAL` with a passing QA report rendered
+on the new Cloudflare account: 1920x1080, 30 fps, h264 + aac, 113 s, 64 MB, seven
+scenes, all seven illustrations approved (93-95 except one manual approval at 89).
+Retention started at completion: expires 2026-12-27T09:16Z.
+
+Reviewing its frames found three defects, two of them in code:
+
+1. **Stale artwork survived a brief repair.** Reuse keyed on scene id alone, so an
+   approved image drawn from a broken brief came back after the brief was fixed. Reuse
+   now requires the stored prompt to match the current one. Attempt budgets are counted
+   per brief for the same reason: a repaired brief used to inherit the three failures of
+   the broken one and could never be drawn.
+
+2. **A 35-second scene held one frame.** Scene length follows narration length, so a
+   long narration produced a single held illustration that read as a slideshow. Scenes
+   over 18 s are now cut into two to four beats with a different framing each
+   (`multi_shot`), so the artwork stays and the shot changes. Verified by re-rendering
+   the existing approved art: three distinct framings in S04 where there was one.
+
+3. **The shot sentence contradicted the scene.** The shot table described content, not
+   framing, and was appended to every brief, so a scene about one dejected supporter on
+   an empty pitch was also told to draw "both teams in formation". The illustrator
+   obeyed the shot and the inspector judged the story, and three attempts were spent on
+   team huddles. The shot table is now framing only.
+
+Defect 3 is fixed in code but not yet exercised against the model: the redraw hit the
+account's daily 10,000-neuron allocation. It resumes at 00:05 UTC.
+
+Tests: `test_reuse_only_returns_art_drawn_from_the_same_brief`,
+`test_a_long_scene_is_cut_into_beats_instead_of_holding_one_frame`, plus the existing
+prompt/brand/shot contracts. Full suite passes; `tsc --noEmit` clean in `remotion/`.

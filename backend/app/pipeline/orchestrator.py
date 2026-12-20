@@ -20,6 +20,7 @@ from ..settings import get_settings
 from .content import load_research, load_script, load_storyboard, run_research, run_script, run_storyboard
 from .context import StageContext
 from .illustrations import approved_illustration, run_illustrations, SceneBlocked
+from ..art import build_illustration_prompt
 from .narration import narration_map, run_narration
 from .render import PLAN_VERSION, build_render_plan, render_episode
 from .video_qa import apply_qa_outcome, run_video_qa
@@ -73,7 +74,15 @@ def run_episode_pipeline(conn: sqlite3.Connection, episode_id: str, job_id: str)
         ctx.log("Reusing existing storyboard")
 
     # 4. Illustrations --------------------------------------------------------
-    missing = [s for s in storyboard.scenes if not approved_illustration(ctx, s.scene_id)]
+    missing = [
+        s
+        for s in storyboard.scenes
+        if not approved_illustration(
+            ctx,
+            s.scene_id,
+            build_illustration_prompt(s.model_dump(), attempt=1),
+        )
+    ]
     if missing:
         try:
             run_illustrations(ctx, storyboard)

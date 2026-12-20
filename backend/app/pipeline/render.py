@@ -29,6 +29,22 @@ from .narration import narration_map
 # stops and restarts between scenes, which is what "it sounds like breaks" means.
 SCENE_PADDING_SECONDS = 0.35
 MIN_SCENE_SECONDS = 2.5
+
+# A scene lasts as long as its narration, which can be half a minute. Past this
+# length one held frame reads as a slideshow, so the shot is cut into beats instead.
+BEAT_SCENE_SECONDS = 18.0
+BEAT_SECONDS = 11.0
+
+
+def _beats_for(duration: float) -> int:
+    if duration < BEAT_SCENE_SECONDS:
+        return 1
+    return max(2, min(4, round(duration / BEAT_SECONDS)))
+
+
+def _camera_for(camera: str, duration: float) -> str:
+    """Long scenes get several framings; short ones keep the storyboard's move."""
+    return "multi_shot" if _beats_for(duration) > 1 else camera
 # Bumped when the plan's shape or timing rules change, so a cached plan from an
 # older build is rebuilt instead of silently reused.
 PLAN_VERSION = 4
@@ -98,7 +114,8 @@ def build_render_plan(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str,
                 "audio_key": segment["storage_key"],
                 "audio_duration_sec": audio_duration,
                 "animation": scene.animation,
-                "camera": scene.camera,
+                "camera": _camera_for(scene.camera, duration),
+                "beats": _beats_for(duration),
                 "on_screen_text": scene.on_screen_text,
                 "tactical_diagram": (
                     scene.tactical_diagram.model_dump() if scene.tactical_diagram else None
@@ -162,6 +179,7 @@ def render_episode(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str, An
                     "durationInFrames": int(round(scene["duration_sec"] * settings.video_fps)),
                     "animation": scene["animation"],
                     "camera": scene["camera"],
+                    "beats": scene.get("beats", 1),
                     "onScreenText": scene["on_screen_text"],
                     "tacticalDiagram": scene["tactical_diagram"],
                     "narration": scene["narration"],

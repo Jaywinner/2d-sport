@@ -175,3 +175,29 @@ def test_a_diagram_is_asked_for_blank_labels_not_lettering():
     assert "Kanté" not in prompt
     assert "blank" in prompt.lower()
     assert "label chips" not in prompt.lower()
+
+
+def test_reuse_only_returns_art_drawn_from_the_same_brief(db, episode_id):
+    """A repaired brief must not be served the artwork made from the broken one."""
+    from app.pipeline.context import StageContext
+    from app.pipeline.illustrations import approved_illustration
+    from app.providers import get_providers
+    from app.settings import get_settings
+
+    conn = db
+    conn.execute(
+        "INSERT INTO illustrations (id, episode_id, scene_id, attempt, status, score, "
+        "prompt, storage_key, created_at, correction_round) VALUES "
+        "('i1',?,'S01',1,'APPROVED',94.0,'old broken brief','k1','2026-01-01',0)",
+        (episode_id,),
+    )
+    ctx = StageContext(
+        conn=conn,
+        episode_id=episode_id,
+        job_id="job-test",
+        settings=get_settings(),
+        providers=get_providers(),
+    )
+
+    assert approved_illustration(ctx, "S01", "old broken brief")["id"] == "i1"
+    assert approved_illustration(ctx, "S01", "the repaired brief") is None

@@ -16,6 +16,7 @@ export type SceneProps = {
   durationInFrames: number;
   animation: string;
   camera: string;
+  beats?: number;
   onScreenText?: string | null;
   tacticalDiagram?: {type: string; labels: string[]} | null;
   narration: string;
@@ -37,7 +38,25 @@ type SceneComponentProps = SceneProps & {
   brand: string;
 };
 
-const cameraTransform = (camera: string, progress: number) => {
+// A scene runs as long as its narration, and narration can be half a minute. One
+// held frame for that long reads as a slideshow, so long scenes are cut into beats
+// with a different framing each: the artwork stays, the shot changes.
+const BEAT_FRAMINGS = [
+  (p: number) => `scale(${interpolate(p, [0, 1], [1.0, 1.07])})`,
+  (p: number) => `scale(${interpolate(p, [0, 1], [1.18, 1.26])}) translateX(${interpolate(p, [0, 1], [1.8, -1.8])}%)`,
+  (p: number) => `scale(${interpolate(p, [0, 1], [1.24, 1.16])}) translateX(${interpolate(p, [0, 1], [-1.6, 1.6])}%)`,
+  (p: number) => `scale(${interpolate(p, [0, 1], [1.12, 1.2])}) translateY(${interpolate(p, [0, 1], [-1.2, 1.2])}%)`,
+];
+
+const multiShotTransform = (progress: number, beats: number) => {
+  const count = Math.max(1, Math.min(BEAT_FRAMINGS.length, beats));
+  const scaled = progress * count;
+  const beat = Math.min(count - 1, Math.floor(scaled));
+  return BEAT_FRAMINGS[beat](scaled - beat);
+};
+
+const cameraTransform = (camera: string, progress: number, beats = 1) => {
+  if (camera === 'multi_shot') return multiShotTransform(progress, beats);
   const eased = interpolate(progress, [0, 1], [0, 1]);
   switch (camera) {
     case 'slow_zoom_out':
@@ -61,6 +80,7 @@ export const Scene: React.FC<SceneComponentProps> = ({
   durationInFrames,
   animation,
   camera,
+  beats,
   onScreenText,
   tacticalDiagram,
   palette,
@@ -95,7 +115,7 @@ export const Scene: React.FC<SceneComponentProps> = ({
             width: '100%',
             height: '100%',
             objectFit: 'cover',
-            transform: cameraTransform(camera, progress),
+            transform: cameraTransform(camera, progress, beats),
           }}
         />
       </AbsoluteFill>
