@@ -768,3 +768,64 @@ sharpened malformed-key test. Verified on the live instance: an `AQ.…` key sav
 (`200`, hint `AQ.A…d1Fg`), a key with a stray space is refused with the space
 message, and **Test connection** then reaches Google and reports the rejected key
 truthfully rather than a format complaint.
+
+## Phase 12 — Cloudflare illustrations from the dashboard, and a retry that retries
+
+**Implemented**
+
+* The settings screen now carries the illustration provider: account ID, API token
+  and image model, all of which override the environment. The token joins the
+  Gemini key in the credentials file (`var/<env>/secrets/credentials.json`), never
+  the database, and is never returned by an API response.
+* `POST /api/admin/providers/test` accepts `target: "cloudflare"` and verifies the
+  token (`/user/tokens/verify`) and the account's Workers AI access
+  (`/ai/models/search`). Neither call generates anything, so a failed test spends
+  none of the 10,000 daily free Neurons.
+* The provider factory reads `runtime_config.cloudflare_config()` rather than the
+  static settings, so a phone can switch the studio to Workers AI without a
+  redeploy. `capabilities.image` reports what is actually drawing.
+
+**Defects found and fixed while testing on the live instance**
+
+1. *Regeneration was not regeneration.* A rejected image whose inspection carried
+   no prose stored an empty feedback string, and `last_rejection_feedback` then
+   returned `None`, so attempt two was built from a byte-identical prompt. Attempts
+   one and two of scene S04 produced the same picture. When the inspector gives no
+   words, the two weakest criteria now become the directive.
+2. *The studio illustrator ignored the critique.* The press-conference scene drew
+   six identical panels tinted 13% and no warm accent, and the inspector said so
+   twice (art direction 80/100). The backdrop now varies in panel width and depth,
+   one wide amber panel sits behind the subject, the desk is a lit cream top with a
+   teal front and an amber band, and attempt two strengthens the accent.
+3. *A recovered run still showed its old error.* Entering a new stage now clears
+   the previous attempt's message; the history stays in `job_events`.
+4. *Test isolation.* The login and episode limiters are process-wide singletons and
+   the runtime overrides are cached, so both leaked between tests and produced 429s
+   and stale provider selections in unrelated tests. The fixtures reset them.
+
+**Tests**
+
+* `tests/test_cloudflare_settings.py` (11) — credentials saved and not echoed, the
+  token kept out of the database, the probe against a real local HTTP server
+  impersonating Cloudflare (working token, rejected token, missing permission, wrong
+  account, missing credentials), environment fallback, session required, and the
+  factory actually building the Workers AI provider.
+* `tests/test_schema_leniency.py` — the reported `supporting: true` failure replayed
+  through the real `run_research` stage, not only the model.
+* Full backend suite: **148 passed, 1 skipped**.
+
+**Live verification (this deployment, operator's own Gemini key)**
+
+* The episode that failed with `Research output failed schema validation` resumed,
+  passed research, and completed: `PASS`, QA 100, 80 s, 23.6 MB, no black or frozen
+  seconds, expiry 2026-12-27T05:57:50Z (seven days from completion).
+* Scene S04 was blocked at 86.75 after three attempts; after the illustrator fix a
+  regeneration scored **97.5** (art direction 80 → 95) and the inspector approved it
+  without a human override.
+
+**Still required from the operator**
+
+* A Cloudflare account ID and an API token with the Workers AI permission, entered
+  on *Storage & system → Illustrations*. The free plan includes 10,000 Neurons per
+  day and needs no payment method. Until they arrive the studio draws with the
+  vector illustrator, which is free but diagrams rather than painted scenes.

@@ -1018,8 +1018,8 @@ def _test_cloudflare(payload: ProviderTestRequest) -> dict[str, Any]:
                     "ok": False,
                     "reason": "auth",
                     "detail": (
-                        "Cloudflare rejected the token. Create one with the "
-                        "Workers AI permission (Read is enough to test, Edit to draw)."
+                        "Cloudflare rejected the token. Create one with the Workers AI "
+                        "permission; Read is enough for both testing and drawing."
                     ),
                 }
             if verify.status_code != 200:
