@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS illustrations (
     breakdown TEXT,
     feedback TEXT,
     critical_defects TEXT,
+    image_sha TEXT,
     status TEXT NOT NULL DEFAULT 'GENERATED',
     provider TEXT,
     model TEXT,
@@ -300,7 +301,11 @@ def connect(path: Path | None = None) -> Iterator[sqlite3.Connection]:
 def _migrate(conn: sqlite3.Connection) -> None:
     """Add columns that older databases are missing. Safe to run every boot."""
     added = {
-        "illustrations": {"correction_round": "INTEGER NOT NULL DEFAULT 0"},
+        "illustrations": {
+            "correction_round": "INTEGER NOT NULL DEFAULT 0",
+            # Pixel digest, so the same artwork is never paid to inspect twice.
+            "image_sha": "TEXT",
+        },
         # A job that paused on a quota waits here until the allowance resets.
         "jobs": {"run_after": "TEXT"},
         # Correction rounds spent on this episode; a human retry restores it.

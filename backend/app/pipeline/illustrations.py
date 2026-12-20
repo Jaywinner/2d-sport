@@ -11,6 +11,7 @@ Rules enforced here (not in the UI):
 
 from __future__ import annotations
 
+import hashlib
 import logging
 
 import io
@@ -148,6 +149,16 @@ def inspect_and_record(
     image_bytes: bytes,
     mime_type: str,
 ) -> ImageInspection:
+    reused = _reuse_inspection(ctx, scene_id=scene["scene_id"], image_bytes=image_bytes)
+    if reused is not None:
+        ctx.log(
+            "Identical artwork already inspected; reusing the verdict",
+            level="info",
+            data={"scene_id": scene["scene_id"], "score": reused.score.total},
+        )
+        _store_inspection(ctx, illustration_id, reused)
+        return reused
+
     attempts = 0
     while True:
         attempts += 1
@@ -164,6 +175,11 @@ def inspect_and_record(
                 raise
             ctx.log("Vision inspection failed, retrying", level="warn", data={"attempt": attempts})
     inspection = _normalise_inspection(raw, ctx.settings.image_score_threshold)
+    _store_inspection(ctx, illustration_id, inspection)
+    return inspection
+
+
+def _store_inspection(ctx: StageContext, illustration_id: str, inspection: ImageInspection) -> None:
     ctx.conn.execute(
         "UPDATE illustrations SET score=?, breakdown=?, feedback=?, critical_defects=? WHERE id=?",
         (
@@ -173,6 +189,42 @@ def inspect_and_record(
             json.dumps(inspection.critical_defects),
             illustration_id,
         ),
+    )
+
+
+def _reuse_inspection(
+    ctx: StageContext, *, scene_id: str, image_bytes: bytes
+) -> ImageInspection | None:
+    """The verdict already given for these exact pixels, if there is one.
+
+    A job that pauses and resumes regenerates the stage, and the cached image
+    provider hands back the same bytes. Inspecting them again costs a metered call
+    and, because a model is not deterministic, can score the identical picture
+    differently — which is how the same scene passed on one run and blocked on the
+    next. The stored verdict is reused instead, matched on the pixel digest rather
+    than on the prompt, because the prompt grows a rejection note between attempts.
+    """
+    row = ctx.conn.execute(
+        """SELECT breakdown, feedback, critical_defects, score FROM illustrations
+           WHERE episode_id=? AND scene_id=? AND image_sha=? AND score IS NOT NULL
+           ORDER BY created_at DESC LIMIT 1""",
+        (ctx.episode_id, scene_id, hashlib.sha256(image_bytes).hexdigest()),
+    ).fetchone()
+    if row is None or not row["breakdown"]:
+        return None
+    try:
+        inspection = ImageInspection(
+            score=json.loads(row["breakdown"]),
+            feedback=row["feedback"] or "",
+            critical_defects=json.loads(row["critical_defects"] or "[]"),
+            passed=False,
+        )
+    except Exception:  # pragma: no cover - a malformed legacy row
+        return None
+    inspection.score.total = float(row["score"])
+    inspection.passed = (
+        inspection.score.total >= ctx.settings.image_score_threshold
+        and not inspection.critical_defects
     )
     return inspection
 
@@ -272,8 +324,8 @@ def generate_scene_illustration(ctx: StageContext, scene: dict[str, Any]) -> dic
         ctx.conn.execute(
             """INSERT INTO illustrations(id, episode_id, scene_id, attempt, correction_round,
                 prompt, characters, storage_key, width, height, mime_type, size_bytes, status,
-                provider, model, created_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                provider, model, image_sha, created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 illustration_id,
                 ctx.episode_id,
@@ -290,6 +342,7 @@ def generate_scene_illustration(ctx: StageContext, scene: dict[str, Any]) -> dic
                 "GENERATED",
                 image.provider,
                 image.model,
+                hashlib.sha256(image.data).hexdigest(),
                 iso(),
             ),
         )
