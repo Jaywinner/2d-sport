@@ -162,6 +162,33 @@ values you are most likely to change:
 Secrets are read server-side only. The browser never receives a provider key or
 an R2 credential; it receives short-lived signed media URLs.
 
+### Changing providers from the dashboard
+
+You do not need a redeploy, a laptop or a shell to switch to real Gemini. Open
+**Storage & system → AI providers & credentials** on the live site:
+
+* Paste a Gemini API key and press **Save key**. That stores the key on the server,
+  switches `provider_mode` to `gemini` and clears the provider cache, so the worker
+  picks it up within seconds. The key is written to
+  `var/secrets/credentials.json` (mode `0600`) beside the database, never to the
+  database itself and never back to the browser — the page only ever shows a
+  fingerprint such as `AIza…7f2c`.
+* Press **Test connection** to make one real request. It reports success with a
+  latency, or explains exactly what failed: a rejected key, an exhausted free-tier
+  quota (Google resets daily at midnight Pacific), or a model that no longer exists.
+  The test never falls back to a paid service.
+* **Model names** can be edited here too. Google renames and retires models, so a
+  `model not found` error is fixed by pasting the current name instead of waiting
+  for a release.
+* **Dashboard password** can be changed here. The current password is required, and
+  every other signed-in browser is signed out. The change is stored as a hash beside
+  the database, so `ADMIN_PASSWORD` in the environment becomes the recovery route.
+* **Remove key** deletes the stored key and falls back to `GEMINI_API_KEY` from the
+  environment, if the deployment has one.
+
+Every change is written to the admin audit log, which the same page shows under
+*Recent settings changes*. Secrets never appear in it.
+
 ### Splitting providers across vendors
 
 Capabilities are independent, so the free-first setup narrates and reasons with

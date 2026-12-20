@@ -42,7 +42,7 @@ type Dashboard = {
     objects: number;
     by_kind: {kind: string; objects: number; bytes: number}[];
   };
-  providers: {mode: string; simulated: boolean; notice: string};
+  providers: {mode: string; simulated: boolean; notice: string; gemini_key_configured?: boolean};
   warnings: string[];
 };
 
@@ -78,7 +78,16 @@ export default function DashboardPage() {
       </div>
 
       {error ? <Banner tone="danger" title="Connection problem">{error}</Banner> : null}
-      {data?.providers.simulated ? (
+      {data && !data.providers.gemini_key_configured ? (
+        <Banner tone="warn" title="Add your Gemini key">
+          The studio is running the offline providers, so research, illustrations and narration
+          are stand-ins rather than real AI output.{' '}
+          <Link href="/admin" className="font-bold underline">
+            Paste your Gemini API key
+          </Link>{' '}
+          to switch the pipeline to Gemini.
+        </Banner>
+      ) : data?.providers.simulated ? (
         <Banner tone="warn" title="Dry run mode">{data.providers.notice}</Banner>
       ) : null}
       {data?.warnings?.map((warning) => (

@@ -21,6 +21,7 @@ from typing import Any
 from . import jobs, retention
 from .db import connect, init_db
 from .pipeline.orchestrator import BlockedError, run_episode_pipeline
+from . import runtime_config
 from .providers.base import ProviderError, ProviderUnavailable
 from .security import iso
 from .settings import get_settings
@@ -152,7 +153,7 @@ def main() -> None:
     init_db()
     log.info(
         "Worker started (provider_mode=%s, storage=%s, retention=%sd)",
-        settings.provider_mode,
+        runtime_config.provider_mode(),
         settings.storage_backend,
         settings.retention_days,
     )

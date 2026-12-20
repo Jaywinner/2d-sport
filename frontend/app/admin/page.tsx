@@ -66,6 +66,34 @@ type QuotaDetail = {
   reset_at: string;
 };
 
+type ProviderDetail = {
+  settings: {
+    provider_mode: string;
+    provider_mode_source: string;
+    capabilities: Record<string, string>;
+    gemini: {
+      key_set: boolean;
+      key_source: string | null;
+      key_hint: string | null;
+      models: Record<string, string>;
+    };
+    password: {from_dashboard: boolean; source: string};
+  };
+  providers: {mode: string; simulated: boolean; notice: string; vision_is_rule_based?: boolean};
+  secrets: {path: string; exists: boolean};
+};
+
+type TestResult = {
+  ok: boolean;
+  reason: string;
+  detail: string;
+  hint?: string | null;
+  latency_ms?: number;
+  model?: string;
+};
+
+type AuditEntry = {actor: string; action: string; detail: string; created_at: string};
+
 export default function AdminPage() {
   const [cleanup, setCleanup] = useState<CleanupStatus | null>(null);
   const [storage, setStorage] = useState<StorageDetail | null>(null);
@@ -74,19 +102,35 @@ export default function AdminPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [providers, setProviders] = useState<ProviderDetail | null>(null);
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [apiKey, setApiKey] = useState('');
+  const [models, setModels] = useState<Record<string, string>>({});
+  const [testResult, setTestResult] = useState<TestResult | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [savingKey, setSavingKey] = useState(false);
+  const [passwordForm, setPasswordForm] = useState({current: '', next: ''});
+  const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [cleanupData, storageData, configData, quotaData] = await Promise.all([
-        api<CleanupStatus>('/admin/cleanup'),
-        api<StorageDetail>('/admin/storage'),
-        api<Config>('/config'),
-        api<QuotaDetail>('/admin/quota'),
-      ]);
+      const [cleanupData, storageData, configData, quotaData, providerData, auditData] =
+        await Promise.all([
+          api<CleanupStatus>('/admin/cleanup'),
+          api<StorageDetail>('/admin/storage'),
+          api<Config>('/config'),
+          api<QuotaDetail>('/admin/quota'),
+          api<ProviderDetail>('/admin/providers'),
+          api<{entries: AuditEntry[]}>('/admin/audit'),
+        ]);
       setCleanup(cleanupData);
       setStorage(storageData);
       setConfig(configData);
       setQuota(quotaData);
+      setProviders(providerData);
+      setAudit(auditData.entries);
+      setModels(providerData.settings.gemini.models);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load system data');
@@ -117,6 +161,74 @@ export default function AdminPage() {
     }
   };
 
+  const saveProviders = async (payload: Record<string, unknown>) => {
+    setSavingKey(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const updated = await api<ProviderDetail>('/admin/providers', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      setProviders(updated);
+      setModels(updated.settings.gemini.models);
+      setApiKey('');
+      setMessage(
+        updated.settings.provider_mode === 'gemini'
+          ? 'Saved. Run a connection test to confirm the key works before starting an episode.'
+          : 'Saved. The studio is running the offline providers.',
+      );
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the settings');
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const testConnection = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const result = await api<TestResult>('/admin/providers/test', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setTestResult(result);
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        reason: 'request_failed',
+        detail: err instanceof Error ? err.message : 'The test request failed',
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const changePassword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setPasswordMessage(null);
+    setPasswordError(null);
+    try {
+      await api('/admin/password', {
+        method: 'PUT',
+        body: JSON.stringify({
+          current_password: passwordForm.current,
+          new_password: passwordForm.next,
+        }),
+      });
+      setPasswordForm({current: '', next: ''});
+      setPasswordMessage('Password changed. Any other signed-in browser has been signed out.');
+      await load();
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : 'Could not change the password');
+    }
+  };
+
+  const gemini = providers?.settings.gemini;
+  const mode = providers?.settings.provider_mode ?? 'offline';
+
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 sm:py-8 space-y-5">
       <div>
@@ -136,6 +248,206 @@ export default function AdminPage() {
       {config?.warnings?.map((warning) => (
         <Banner key={warning} tone="warn" title="Configuration warning">{warning}</Banner>
       ))}
+
+      <Card title="AI providers & credentials">
+        <p className="text-xs text-navy/60">
+          The studio runs on Gemini, or on the offline providers that need no key. A key you
+          paste here is stored on the server only: it is never sent back to this page, and it
+          is kept out of the database so a database copy cannot leak it.
+        </p>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-[0.65rem] font-bold uppercase tracking-[0.14em] text-navy/50">
+            Mode
+          </span>
+          {(['gemini', 'offline'] as const).map((option) => (
+            <button
+              key={option}
+              className={mode === option ? 'btn btn-primary' : 'btn btn-ghost'}
+              disabled={savingKey}
+              onClick={() => saveProviders({provider_mode: option})}
+            >
+              {option === 'gemini' ? 'Gemini' : 'Offline'}
+            </button>
+          ))}
+          <span className="text-xs text-navy/50">
+            currently {mode} (from {providers?.settings.provider_mode_source ?? 'environment'})
+          </span>
+        </div>
+
+        <div className="mt-4 border-t border-navy/10 pt-4">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[0.65rem] font-bold uppercase tracking-[0.14em] text-navy/50">
+              Gemini API key
+            </span>
+            <span className="text-xs text-navy/60">
+              {gemini?.key_set
+                ? `loaded ${gemini.key_hint} from ${gemini.key_source}`
+                : 'no key configured'}
+            </span>
+          </div>
+          <div className="mt-2 flex flex-col sm:flex-row gap-2">
+            <input
+              className="field flex-1"
+              type="password"
+              name="gemini-api-key"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={gemini?.key_set ? 'Paste a new key to replace it' : 'AIza…'}
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+            />
+            <button
+              className="btn btn-primary"
+              disabled={savingKey || apiKey.trim().length < 20}
+              onClick={() => saveProviders({gemini_api_key: apiKey.trim(), provider_mode: 'gemini'})}
+            >
+              {savingKey ? 'Saving…' : 'Save key'}
+            </button>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button className="btn btn-ghost" disabled={testing || !gemini?.key_set} onClick={testConnection}>
+              {testing ? 'Testing…' : 'Test connection'}
+            </button>
+            {gemini?.key_set ? (
+              <button
+                className="btn btn-ghost"
+                disabled={savingKey}
+                onClick={() => saveProviders({clear_key: true})}
+              >
+                Remove key
+              </button>
+            ) : null}
+          </div>
+          <p className="text-xs text-navy/50 mt-2">
+            The test makes one real request, so a working key also proves the free-tier quota
+            is not exhausted. Nothing is charged by the test.
+          </p>
+        </div>
+
+        {testResult ? (
+          <div className="mt-3">
+            <Banner
+              tone={testResult.ok ? 'info' : 'danger'}
+              title={testResult.ok ? 'Connection works' : 'Connection failed'}
+            >
+              {testResult.detail}
+              {testResult.hint ? <div className="mt-1">{testResult.hint}</div> : null}
+            </Banner>
+          </div>
+        ) : null}
+
+        <details className="mt-4 border-t border-navy/10 pt-3">
+          <summary className="cursor-pointer text-[0.65rem] font-bold uppercase tracking-[0.14em] text-navy/50">
+            Model names
+          </summary>
+          <p className="text-xs text-navy/60 mt-2">
+            Google renames and retires models. If a call fails with “model not found”, put the
+            current name here instead of redeploying.
+          </p>
+          <div className="mt-2 grid sm:grid-cols-2 gap-2">
+            {(
+              [
+                ['text', 'gemini_text_model'],
+                ['vision', 'gemini_vision_model'],
+                ['image', 'gemini_image_model'],
+                ['tts', 'gemini_tts_model'],
+                ['voice', 'gemini_tts_voice'],
+              ] as const
+            ).map(([label, field]) => (
+              <label key={field} className="block">
+                <span className="text-[0.62rem] uppercase tracking-[0.1em] text-navy/50">{label}</span>
+                <input
+                  className="field w-full mt-1"
+                  value={models[label] ?? ''}
+                  spellCheck={false}
+                  onChange={(event) => setModels({...models, [label]: event.target.value})}
+                />
+              </label>
+            ))}
+          </div>
+          <button
+            className="btn btn-ghost mt-2"
+            disabled={savingKey}
+            onClick={() =>
+              saveProviders({
+                gemini_text_model: models.text,
+                gemini_vision_model: models.vision,
+                gemini_image_model: models.image,
+                gemini_tts_model: models.tts,
+                gemini_tts_voice: models.voice,
+              })
+            }
+          >
+            Save model names
+          </button>
+        </details>
+
+        <div className="mt-4 border-t border-navy/10 pt-4">
+          <div className="text-[0.65rem] font-bold uppercase tracking-[0.14em] text-navy/50">
+            Dashboard password
+          </div>
+          <p className="text-xs text-navy/60 mt-1">
+            Currently from {providers?.settings.password.source ?? 'environment'}. Changing it
+            here wins over the deployment setting and signs out every other browser.
+          </p>
+          {passwordError ? (
+            <div className="mt-2">
+              <Banner tone="danger" title="Could not change the password">{passwordError}</Banner>
+            </div>
+          ) : null}
+          {passwordMessage ? (
+            <div className="mt-2">
+              <Banner tone="info" title="Password">{passwordMessage}</Banner>
+            </div>
+          ) : null}
+          <form className="mt-2 flex flex-col sm:flex-row gap-2" onSubmit={changePassword}>
+            <input
+              className="field flex-1"
+              type="password"
+              autoComplete="current-password"
+              placeholder="Current password"
+              value={passwordForm.current}
+              onChange={(event) => setPasswordForm({...passwordForm, current: event.target.value})}
+            />
+            <input
+              className="field flex-1"
+              type="password"
+              autoComplete="new-password"
+              placeholder="New password (8+ characters)"
+              value={passwordForm.next}
+              onChange={(event) => setPasswordForm({...passwordForm, next: event.target.value})}
+            />
+            <button
+              className="btn btn-primary"
+              disabled={passwordForm.next.length < 8 || !passwordForm.current}
+            >
+              Change password
+            </button>
+          </form>
+        </div>
+
+        {audit.length ? (
+          <details className="mt-4 border-t border-navy/10 pt-3">
+            <summary className="cursor-pointer text-[0.65rem] font-bold uppercase tracking-[0.14em] text-navy/50">
+              Recent settings changes
+            </summary>
+            <ul className="mt-2 text-xs text-navy/70 space-y-1">
+              {audit.map((entry, index) => (
+                <li key={`${entry.created_at}-${index}`} className="border-b border-navy/5 pb-1">
+                  <span className="font-bold uppercase tracking-[0.08em] text-[0.6rem] text-navy/50">
+                    {entry.action}
+                  </span>{' '}
+                  {entry.detail}
+                  <div className="text-[0.65rem] text-navy/40">
+                    {new Date(entry.created_at).toLocaleString()} · {entry.actor}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </Card>
 
       <Card title="Daily AI budget">
         <p className="text-xs text-navy/60">

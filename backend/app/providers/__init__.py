@@ -17,6 +17,7 @@ exhausted the job blocks and reports it, per the operating requirements.
 
 from __future__ import annotations
 
+from .. import runtime_config
 from ..settings import get_settings
 from .base import ProviderBundle
 from .cloudflare import build_cloudflare_image_provider
@@ -32,13 +33,16 @@ _bundle_key: tuple[str, ...] | None = None
 
 
 def _selection() -> tuple[str, ...]:
-    settings = get_settings()
+    # Dashboard overrides are included here, and the credential fingerprint is part
+    # of the key, so pasting a new API key rebuilds the providers instead of reusing
+    # a client holding the old one.
     return (
-        settings.provider_mode,
-        settings.text_provider or settings.provider_mode,
-        settings.vision_provider or settings.provider_mode,
-        settings.image_provider or settings.provider_mode,
-        settings.tts_provider or settings.provider_mode,
+        runtime_config.provider_mode(),
+        runtime_config.capability("text"),
+        runtime_config.capability("vision"),
+        runtime_config.capability("image"),
+        runtime_config.capability("tts"),
+        runtime_config.credential_fingerprint(),
     )
 
 
@@ -46,7 +50,7 @@ def _build(kind: str):
     """Return (text, vision, image, tts) for one vendor."""
     settings = get_settings()
     if kind == "gemini":
-        return build_gemini_providers(settings.gemini)
+        return build_gemini_providers(runtime_config.gemini_config())
     if kind in {"free", "pollinations"}:
         if kind == "pollinations":
             text, image = build_pollinations_providers(settings.pollinations)
@@ -88,7 +92,7 @@ def get_providers() -> ProviderBundle:
     if _bundle is not None and _bundle_key == key:
         return _bundle
 
-    mode, text_kind, vision_kind, image_kind, tts_kind = key
+    mode, text_kind, vision_kind, image_kind, tts_kind, _fingerprint = key
     built: dict[str, tuple] = {}
 
     def vendor(kind: str) -> tuple:
@@ -118,6 +122,7 @@ def reset_provider_cache() -> None:
 def provider_status() -> dict:
     settings = get_settings()
     bundle = get_providers()
+    gemini = runtime_config.gemini_config()
     image_is_cloudflare = bundle.image.name == "cloudflare"
     vision_is_rules = bundle.has_rule_based_vision
     return {
@@ -125,13 +130,15 @@ def provider_status() -> dict:
         "simulated": bundle.is_simulated,
         "providers": bundle.describe(),
         "models": {
-            "text": settings.gemini.text_model,
-            "vision": settings.gemini.vision_model,
-            "image": settings.cloudflare.model if image_is_cloudflare else settings.gemini.image_model,
-            "tts": settings.gemini.tts_model,
-            "tts_voice": settings.gemini.tts_voice,
+            "text": gemini.text_model,
+            "vision": gemini.vision_model,
+            "image": settings.cloudflare.model if image_is_cloudflare else gemini.image_model,
+            "tts": gemini.tts_model,
+            "tts_voice": gemini.tts_voice,
         },
-        "gemini_key_configured": settings.gemini.configured,
+        "gemini_key_configured": bool(gemini.api_key),
+        "gemini_key_source": runtime_config.gemini_key_source(),
+        "gemini_key_hint": runtime_config.describe()["gemini"]["key_hint"],
         "cloudflare_configured": settings.cloudflare.configured,
         "pollinations": {
             "text_model": settings.pollinations.text_model,

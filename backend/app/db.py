@@ -237,6 +237,25 @@ CREATE TABLE IF NOT EXISTS ai_spend (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_spend_day ON ai_spend(day, kind);
 
+-- Dashboard-editable settings, layered over the environment. Secrets are not
+-- stored here: an API key lives in the credentials file (app/secrets_store.py).
+CREATE TABLE IF NOT EXISTS runtime_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL
+);
+
+-- Who changed what, so a settings change is never invisible.
+CREATE TABLE IF NOT EXISTS admin_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor TEXT,
+    action TEXT NOT NULL,
+    detail TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit(created_at);
+
 -- Content-addressed replies: the same prompt never costs a second request.
 CREATE TABLE IF NOT EXISTS ai_cache (
     key TEXT PRIMARY KEY,

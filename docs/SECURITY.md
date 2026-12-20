@@ -36,6 +36,30 @@ Guard rails:
 * Error messages returned to the client are provider-agnostic summaries; full
   detail goes to the job event log.
 
+### Credentials entered in the dashboard
+
+An API key or password can be set from **Storage & system** instead of the
+environment. Those values are stored in `var/secrets/credentials.json`:
+
+* the directory is `0700` and the file `0600`, owned by the application user;
+* the file is replaced atomically, so a crash mid-write cannot truncate it;
+* the values are deliberately kept out of SQLite, so a copied or attached database
+  — the file most likely to end up in a bug report or a backup — cannot leak them;
+* no endpoint returns them. `GET /api/admin/providers` reports only whether a key is
+  set, where it came from (`environment` or `dashboard`) and a four-character
+  fingerprint;
+* every write is recorded in the `admin_audit` table with the actor and a summary
+  that never includes the secret.
+
+Limits to be honest about: the file is protected by filesystem permissions, not
+encrypted at rest. Anyone who can read the application user's files can read the
+key. On a shared host, use the deployment's own secret store (or an encrypted
+volume) rather than the dashboard field, and keep the file out of backups you
+share. Rotating a key is one paste: the old value is overwritten, not archived.
+
+The dashboard password is stored as a PBKDF2-SHA256 hash, never the password
+itself, and changing it invalidates every other session row in `sessions`.
+
 ## 3. Storage permissions
 
 * The bucket is private. There are no public objects and no public bucket policy.

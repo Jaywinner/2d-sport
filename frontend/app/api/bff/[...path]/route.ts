@@ -55,3 +55,13 @@ export async function DELETE(request: NextRequest, context: Context) {
   const {path} = await context.params;
   return forward(request, path);
 }
+
+export async function PUT(request: NextRequest, context: Context) {
+  const {path} = await context.params;
+  return forward(request, path);
+}
+
+export async function PATCH(request: NextRequest, context: Context) {
+  const {path} = await context.params;
+  return forward(request, path);
+}

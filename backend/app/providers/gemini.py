@@ -113,6 +113,20 @@ def sanitize_schema(value: Any) -> Any:
     return cleaned
 
 
+def _looks_like_credential_error(detail: str) -> bool:
+    lowered = detail.lower()
+    return any(
+        marker in lowered
+        for marker in (
+            "api key not valid",
+            "api_key_invalid",
+            "api key expired",
+            "invalid authentication",
+            "unauthenticated",
+        )
+    )
+
+
 class GeminiClient:
     def __init__(self, config: GeminiConfig) -> None:
         self.config = config
@@ -209,8 +223,18 @@ class GeminiClient:
                 self._raise_for_block(payload)
                 return payload
             detail = _error_message(response)
-        if response.status_code in {401, 403}:
-            raise ProviderUnavailable(f"Gemini rejected the credentials: {detail}", reason="auth")
+        if response.status_code in {401, 403} or (
+            response.status_code == 400 and _looks_like_credential_error(detail)
+        ):
+            # Google answers a bad key with 400 and "API key not valid", not 401.
+            # Retrying cannot help and the operator has to act, so this is reported
+            # as unavailable rather than as a retryable failure.
+            raise ProviderUnavailable(
+                "Gemini rejected the API key: "
+                f"{detail} — open Storage & system → AI providers & credentials "
+                "to paste a valid key.",
+                reason="auth",
+            )
         if response.status_code == 404:
             raise ProviderUnavailable(
                 f"Gemini model not available ({model}): {detail}", reason="model"

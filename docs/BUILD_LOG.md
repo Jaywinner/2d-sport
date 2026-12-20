@@ -656,3 +656,96 @@ episode. The approval was withdrawn in the database and the withdrawal is in the
 audit log: `"Approval recorded during an endpoint check was withdrawn: the approval
 was not made by the channel owner."` An approval that the channel owner did not
 make is not an approval.
+
+---
+
+## Phase 12 — Dashboard-managed credentials and providers
+
+### What was implemented
+
+An operator can now configure the studio from the live dashboard, from a phone,
+without a redeploy: paste a Gemini API key, switch between `gemini` and `offline`,
+correct a retired model name, test the connection, and change the dashboard
+password.
+
+* `backend/app/secrets_store.py` — credentials in `var/secrets/credentials.json`
+  (`0700` directory, `0600` file, atomic replace). Deliberately outside SQLite so a
+  copied database cannot leak a key. Corrupt files degrade to "nothing stored"
+  instead of crashing the dashboard.
+* `backend/app/runtime_config.py` — non-secret overrides (`provider_mode`, per
+  capability provider, five Gemini model names) in a `runtime_settings` table,
+  layered over the environment, cached 5 s. The provider cache key includes a
+  fingerprint of the effective credentials, so a key pasted in the API process
+  rebuilds the worker's clients instead of reusing one holding the old key.
+* `backend/app/main.py` — `GET/PUT /api/admin/providers`,
+  `POST /api/admin/providers/test`, `PUT /api/admin/password`,
+  `GET /api/admin/audit`. The key is validated for shape before it is stored, never
+  echoed, and audited by fingerprint only. The password route requires the current
+  password and deletes every other session.
+* `frontend/app/admin/page.tsx` — an **AI providers & credentials** card: mode
+  switch, key field, save/test/remove, editable model names, password form, and the
+  audit trail. `frontend/app/page.tsx` now asks for the key on the dashboard when
+  none is configured.
+* `frontend/app/api/bff/[...path]/route.ts` — the proxy forwarded only
+  `GET/POST/DELETE`, so the new `PUT` routes would have answered `405`. Added
+  `PUT` and `PATCH`.
+* `backend/app/providers/gemini.py` — Google answers an invalid key with `400`
+  "API key not valid", which fell through to the generic non-retryable path and
+  marked the job `FAILED`. It now maps to `ProviderUnavailable(reason="auth")`, so
+  the episode is `BLOCKED` with "open Storage & system → AI providers &
+  credentials to paste a valid key". A rejected key is an operator problem, not a
+  broken pipeline.
+* Episodes now record the mode the operator selected rather than the deployment
+  default, so the dashboard does not claim an episode ran offline when it did not.
+
+### Tests performed
+
+`backend/tests/test_runtime_config.py`, 14 tests, all passing; full suite 122
+passing, 1 skipped. The connection test is exercised against a real local HTTP
+server that speaks the Gemini response shape, so the request the client builds
+(path, `x-goog-api-key` header, body) is what gets checked.
+
+| Check | Result |
+| --- | --- |
+| Saved key appears in no API response and no database dump | pass |
+| Credentials file is `0600` in a `0700` directory | pass |
+| Switching to `gemini` rebuilds providers (`simulated: false`) | pass |
+| Connection test sends the key to `:generateContent` | pass |
+| `429` reported as exhausted quota with a reset hint, not as a bad key | pass |
+| No key → `missing_credentials`, not a crash | pass |
+| Removing the key falls back to the environment | pass |
+| Malformed key refused before storage | pass |
+| Password change needs the current password; old one stops working | pass |
+| Short new password refused | pass |
+| Audit records the change without the secret | pass |
+| All four admin routes require a session | pass |
+| Invalid key → `BLOCKED`/`auth`, not `FAILED` | pass |
+| New episode records the selected mode | pass |
+
+### Verified on the live instance
+
+| Check | Result |
+| --- | --- |
+| Sign in with `ADMIN_PASSWORD=admin` | `200` |
+| `GET /api/bff/admin/providers` through the BFF | `200`, models listed |
+| Save a key + switch mode through the BFF | `200`, mode `gemini`, hint `AIza…0123` |
+| **Test connection against Google with that key** | `ok:false`, "Gemini request rejected (400): API key not valid", 98 ms — the live instance really reached Google |
+| Queue an episode in `gemini` mode with that key | `BLOCKED`, "Paused: provider unavailable", error names the settings screen |
+| Password round trip | `admin` → `401`, temporary → `200`; override cleared, `admin` → `200` |
+| Offline state restored, test episodes and overrides removed | 2 pilot episodes remain, both `AWAITING_APPROVAL` |
+
+### Remaining issues
+
+* The real Gemini path is unverified end to end: there is no key in this
+  environment. The connection test proves reachability and error handling; the
+  first real episode after the key is pasted is the remaining proof.
+* There is no "reset to deployment default" button for a mode override; setting the
+  same value explicitly is equivalent, and the override row can be deleted in SQL.
+* The credentials file is protected by filesystem permissions, not encryption at
+  rest. Documented in `docs/SECURITY.md`.
+
+### Next milestone
+
+Paste a real Gemini key on the live dashboard, run **Test connection**, then
+generate the pilot episode with `provider_mode=gemini` and review the illustrations,
+narration and QA report that come back.

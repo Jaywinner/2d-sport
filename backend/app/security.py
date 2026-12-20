@@ -56,6 +56,14 @@ def verify_password(password: str, stored: str | None) -> bool:
 
 def password_matches_settings(password: str) -> bool:
     settings = get_settings()
+    # A password changed from the dashboard is stored as a hash beside the database
+    # and takes precedence, so the deployment's ADMIN_PASSWORD becomes the recovery
+    # route rather than the live credential.
+    from . import runtime_config
+
+    override = runtime_config.password_hash()
+    if override:
+        return verify_password(password, override)
     if settings.admin_password_hash:
         return verify_password(password, settings.admin_password_hash)
     if settings.admin_password:

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import mimetypes
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -13,13 +15,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import assets, jobs, quota, retention
+from . import assets, jobs, quota, retention, runtime_config, secrets_store
 from .db import connect, init_db
-from .providers import provider_status
+from .providers import provider_status, reset_provider_cache
+from .providers.gemini import GeminiClient
 from .providers.base import ProviderError, ProviderUnavailable
 from .pipeline.illustrations import manual_review
 from .pipeline.content import update_scene_qa_status
 from .security import (
+    hash_password,
+    password_matches_settings,
     SlidingWindowLimiter,
     hash_token,
     iso,
@@ -223,6 +228,40 @@ class ReviewRequest(BaseModel):
     allow_override: bool = False
 
 
+_SETTING_VALUE = re.compile(r"^[A-Za-z0-9._:\-]+$")
+_API_KEY_VALUE = re.compile(r"^[A-Za-z0-9_\-]{20,200}$")
+
+
+class ProviderSettingsRequest(BaseModel):
+    """Everything the settings screen may change.
+
+    Every field is optional: the dashboard sends only what the operator touched, so
+    a model change cannot silently clear a key.
+    """
+
+    provider_mode: str | None = Field(default=None, pattern="^(gemini|offline)$")
+    text_provider: str | None = None
+    vision_provider: str | None = None
+    image_provider: str | None = None
+    tts_provider: str | None = None
+    gemini_text_model: str | None = None
+    gemini_vision_model: str | None = None
+    gemini_image_model: str | None = None
+    gemini_tts_model: str | None = None
+    gemini_tts_voice: str | None = None
+    gemini_api_key: str | None = None
+    clear_key: bool = False
+
+
+class ProviderTestRequest(BaseModel):
+    api_key: str | None = None
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=8, max_length=256)
+
+
 class ApprovalRequest(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
 
@@ -341,7 +380,7 @@ def create_episode(
             tone=payload.tone,
             target_duration_sec=payload.target_duration_sec,
             extra_instructions=payload.extra_instructions,
-            provider_mode=settings.provider_mode,
+            provider_mode=runtime_config.provider_mode(),
             is_pilot=payload.is_pilot,
         )
     return {"id": episode_id, "status": "QUEUED"}
@@ -780,6 +819,201 @@ def storage_detail(user: dict[str, Any] = Depends(require_auth)) -> dict[str, An
             ).fetchall()
         ]
     return {"usage": usage, "objects": objects}
+
+
+def _first_text_part(reply: dict[str, Any]) -> str:
+    for candidate in reply.get("candidates") or []:
+        for part in (candidate.get("content") or {}).get("parts") or []:
+            text = part.get("text")
+            if text:
+                return str(text).strip()
+    return ""
+
+
+@app.get("/api/admin/audit")
+def admin_audit(limit: int = Query(default=40, ge=1, le=200), user: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
+    with connect() as conn:
+        rows = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT actor, action, detail, created_at FROM admin_audit ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        ]
+    return {"entries": rows}
+
+
+@app.get("/api/admin/providers")
+def provider_settings(user: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
+    """What the studio is using, and what the operator may change.
+
+    The API key is never returned. ``key_hint`` shows the first and last four
+    characters so an operator can tell which key is loaded, which is all the
+    dashboard needs to display.
+    """
+    return {
+        "settings": runtime_config.describe(),
+        "providers": provider_status(),
+        "secrets": secrets_store.describe(),
+    }
+
+
+@app.put("/api/admin/providers")
+def update_provider_settings(
+    payload: ProviderSettingsRequest, user: dict[str, Any] = Depends(require_auth)
+) -> dict[str, Any]:
+    changes: dict[str, str | None] = {}
+    for key in (
+        "provider_mode",
+        "text_provider",
+        "vision_provider",
+        "image_provider",
+        "tts_provider",
+        "gemini_text_model",
+        "gemini_vision_model",
+        "gemini_image_model",
+        "gemini_tts_model",
+        "gemini_tts_voice",
+    ):
+        value = getattr(payload, key)
+        if value is not None:
+            value = value.strip()
+            if value and not _SETTING_VALUE.match(value):
+                raise HTTPException(status_code=422, detail=f"Invalid value for {key}")
+            changes[key] = value or None
+
+    api_key = (payload.gemini_api_key or "").strip()
+    if api_key and not _API_KEY_VALUE.match(api_key):
+        raise HTTPException(
+            status_code=422,
+            detail="That does not look like a Gemini API key: it should be a single "
+            "token with no spaces (Google keys start with AIza).",
+        )
+
+    runtime_config.set_overrides(changes, actor=user["email"])
+
+    key_action = None
+    if api_key:
+        secrets_store.set("gemini_api_key", api_key)
+        key_action = f"Gemini key updated ({secrets_store.hint(api_key)})"
+    elif payload.clear_key:
+        secrets_store.clear("gemini_api_key")
+        key_action = "Gemini key removed; the deployment environment is used if it has one"
+
+    reset_provider_cache()
+    runtime_config.invalidate()
+
+    with connect() as conn:
+        if changes:
+            conn.execute(
+                "INSERT INTO admin_audit(actor, action, detail, created_at) VALUES(?,?,?,?)",
+                (user["email"], "provider settings", json.dumps(changes, sort_keys=True), iso()),
+            )
+        if key_action:
+            conn.execute(
+                "INSERT INTO admin_audit(actor, action, detail, created_at) VALUES(?,?,?,?)",
+                (user["email"], "credential", key_action, iso()),
+            )
+    return {
+        "settings": runtime_config.describe(),
+        "providers": provider_status(),
+        "secrets": secrets_store.describe(),
+    }
+
+
+@app.post("/api/admin/providers/test")
+def test_provider(
+    payload: ProviderTestRequest | None = None, user: dict[str, Any] = Depends(require_auth)
+) -> dict[str, Any]:
+    """Make one real call with the current key and report exactly what happened.
+
+    Quota exhaustion and a bad key are different problems with different fixes, so
+    they are reported separately rather than as one "failed" banner.
+    """
+    candidate = (payload.api_key or "").strip() if payload else ""
+    config = runtime_config.gemini_config()
+    if candidate:
+        config = dataclasses.replace(config, api_key=candidate)
+    if not config.api_key:
+        return {
+            "ok": False,
+            "reason": "missing_credentials",
+            "detail": "No Gemini API key is configured. Paste one and save it first.",
+        }
+
+    started = time.monotonic()
+    try:
+        client = GeminiClient(config)
+        reply = client.generate_content(
+            config.text_model,
+            {
+                "contents": [{"parts": [{"text": "Reply with the single word: ready"}]}],
+                "generationConfig": {"maxOutputTokens": 32},
+            },
+            read_timeout=25.0,
+        )
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        text = _first_text_part(reply)
+        return {
+            "ok": True,
+            "reason": "ok",
+            "model": config.text_model,
+            "latency_ms": elapsed_ms,
+            "detail": f"{config.text_model} answered in {elapsed_ms} ms"
+            + (f": {text[:80]}" if text else ""),
+        }
+    except ProviderUnavailable as error:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        detail = str(error)
+        hint = None
+        if "429" in detail or "quota" in detail.lower():
+            hint = (
+                "The key is valid but its free-tier quota is used up. Google resets "
+                "daily quotas at midnight Pacific time. Nothing is charged and no paid "
+                "fallback was attempted."
+            )
+        return {
+            "ok": False,
+            "reason": error.reason,
+            "model": config.text_model,
+            "latency_ms": elapsed_ms,
+            "detail": detail,
+            "hint": hint,
+        }
+    except ProviderError as error:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        return {
+            "ok": False,
+            "reason": "provider_error",
+            "model": config.text_model,
+            "latency_ms": elapsed_ms,
+            "detail": str(error),
+        }
+
+
+@app.put("/api/admin/password")
+def change_password(
+    payload: PasswordChangeRequest, request: Request, user: dict[str, Any] = Depends(require_auth)
+) -> dict[str, Any]:
+    """Rotate the dashboard password without touching the deployment.
+
+    The current password is required: a borrowed session must not be able to lock
+    the owner out. Every other session is dropped afterwards, so a password change
+    also evicts anyone already signed in.
+    """
+    if not password_matches_settings(payload.current_password):
+        raise HTTPException(status_code=403, detail="Current password is incorrect")
+    if payload.new_password.strip() != payload.new_password:
+        raise HTTPException(status_code=422, detail="Password must not start or end with spaces")
+    secrets_store.set("admin_password_hash", hash_password(payload.new_password))
+    runtime_config.invalidate()
+    with connect() as conn:
+        conn.execute("DELETE FROM sessions WHERE token_hash<>?", (user["token_hash"],))
+        conn.execute(
+            "INSERT INTO admin_audit(actor, action, detail, created_at) VALUES(?,?,?,?)",
+            (user["email"], "password", "Dashboard password changed", iso()),
+        )
+    return {"status": "PASSWORD_CHANGED", "other_sessions_signed_out": True}
 
 
 @app.get("/api/admin/quota")
