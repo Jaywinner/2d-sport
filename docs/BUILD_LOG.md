@@ -1070,3 +1070,11 @@ account's daily 10,000-neuron allocation. It resumes at 00:05 UTC.
 Tests: `test_reuse_only_returns_art_drawn_from_the_same_brief`,
 `test_a_long_scene_is_cut_into_beats_instead_of_holding_one_frame`, plus the existing
 prompt/brand/shot contracts. Full suite passes; `tsc --noEmit` clean in `remotion/`.
+
+## Dev bootstrap
+
+A recycled sandbox keeps the workspace but loses system packages, so `ffmpeg` and
+`espeak-ng` vanished twice and the studio would not start. `scripts/bootstrap-dev.sh`
+restores only what is missing (apt packages, then the language dependencies) and runs
+the preflight, so a fresh container is one command. The venv is uv-built and ships no
+pip, so the script checks that the backend imports rather than assuming pip exists.
