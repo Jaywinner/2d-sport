@@ -914,3 +914,56 @@ provider. The studio pauses and reports the reset rather than upgrading.
 
 Next milestone: finish the episode after the 00:00 UTC reset and check the render
 and video QA on Cloudflare-drawn artwork.
+
+## Visual quality: the square-crop and crest problem
+
+Reported by the operator after reviewing episode `d365d6ceb496`: the narration was
+good, the visuals were not.
+
+**Diagnosis.** Seven frames were extracted from the delivered MP4 and inspected
+alongside the illustration records. Three causes, all in the pipeline:
+
+1. Every illustration was drawn by `flux-1-schnell`, which only emits 1024x1024.
+   The renderer fitted that square into a 1920x1080 frame, so each composition lost
+   its top and bottom and the leftover bars were filled with flat colour.
+2. That model is distilled for four steps. The frames were soft, low contrast and
+   drifted off the palette (a grey board instead of navy, a cream shirt instead of
+   white).
+3. The storyboard wrote "a tablet screen showing the Clearlake Capital logo" into
+   the brief. The image model drew a large crest with the club name rendered as
+   broken letters, and the inspector scored it 90+ and approved it, because the
+   brief had asked for it.
+
+**Fixed.**
+
+- `providers/cloudflare.py` now knows which families draw a true wide frame
+  (flux-2, Leonardo: 1280x720) and which are stuck at fixed buckets (SDXL family:
+  1024x576), and asks each family for the step count it was trained for rather than
+  one number for all of them.
+- Default image model is `flux-2-klein-9b`. `flux-2-dev` is available for
+  diagram-heavy scenes.
+- `art.strip_brand_marks()` rewrites crests, logos, badges and headlines in a brief
+  into the plain object that carries them, so the mark never reaches the model.
+  Applied to both the subject and the beat of every illustration prompt.
+- The storyboard instruction now forbids naming a brand mark.
+- The inspection brief states that a crest or wordmark is a critical defect
+  however small, and must never be treated as an incidental smudge.
+- A rejected episode no longer locks its topic, so the same story can be tried
+  again after a rejection.
+- A job paused on a provider's own daily quota is now deferred to the next UTC
+  reset instead of ending BLOCKED, so it resumes without anyone pressing retry.
+
+**Tests.** `tests/test_image_model_quality.py` (8) pins the frame size per family,
+the step counts, the multipart form for flux-2, the JSON body for Leonardo, the
+brief rewriting and the crest rule. `tests/test_api_episodes.py` (2) covers the
+topic lock. `tests/test_worker_resume.py` (2) covers the quota reset. Full suite
+passes.
+
+**Verified against the live provider.** Five models were run on the same two
+scenes through the real Workers AI endpoint; the outputs are what the table in
+`docs/ART_DIRECTION.md` is based on. See "Illustration providers" there.
+
+**Not yet verified.** A complete episode has not yet been produced end to end on
+the new model: the free Neuron allowance for the day was spent by the comparison
+runs and the operator's own episode. Episode `d1395cd0233a` is queued and will
+draw its illustrations when the allowance resets.

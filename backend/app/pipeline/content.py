@@ -123,7 +123,9 @@ expression, a player in mid-air, a specific branded shirt, or an object the libr
 does not draw; a scene that cannot be drawn from this library is rejected by
 inspection and the episode stops. When the narration makes a point the library
 cannot show, put the words on the diagram instead: use `board` and write the key
-term into on_screen_text.
+term into on_screen_text. Never name a club crest, sponsor, company logo or brand
+mark in an illustration prompt: the illustrator draws the object, and the studio
+cannot license a mark.
 """
 
 

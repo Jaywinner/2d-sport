@@ -110,7 +110,10 @@ class CloudflareImageConfig:
     api_token: str | None = field(default_factory=lambda: _env("CLOUDFLARE_API_TOKEN"))
     model: str = field(
         default_factory=lambda: _env(
-            "CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell"
+            # Flux 2 Klein draws a composed 16:9 frame; flux-1-schnell is square only
+            # and four steps of distillation, which is what made early episodes look
+            # washed out and cropped.
+            "CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-2-klein-9b"
         )
         or "@cf/black-forest-labs/flux-1-schnell"
     )

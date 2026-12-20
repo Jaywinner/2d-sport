@@ -141,3 +141,28 @@ one thing this idiom cannot fake: at close range a featureless oval reads as a m
 so the camera stays behind the shoulder and the storytelling is carried by posture,
 framing, depth and the diagram. Character consistency then follows from the body kit
 (proportions, coat, scarf, hair tone) rather than from a rendered likeness.
+
+## Illustration providers
+
+The image model decides whether the house style survives contact with the brief.
+These were compared on the same two scenes (a character shot and a tactical
+diagram), drawn through Cloudflare Workers AI on the free Neuron allowance.
+
+| Model | Frame | Verdict |
+|---|---|---|
+| `@cf/black-forest-labs/flux-1-schnell` | 1024x1024 only | Rejected as a default. Four steps of distillation leaves flat, washed colour, and a square frame is cropped to 16:9, losing the top and bottom of every composition. |
+| `@cf/black-forest-labs/flux-2-klein-9b` | 1280x720 | **Default.** Composed widescreen frames, confident character drawing, holds the navy/amber/cream palette. |
+| `@cf/black-forest-labs/flux-2-dev` | 1280x720 | Best tactical diagrams: navy grid overlay, clean pitch markings, readable movement arrows. Use it for scenes that are mostly diagram. |
+| `@cf/leonardo/phoenix-1.0` | 1280x720 | Cleanest flat vector of the set, but breaks down on diagram detail. A good alternative when a story wants a sparser look. |
+| `@cf/leonardo/lucid-origin` | 1280x720 | Painterly and photographic. Does not match this style guide. |
+| studio vector engine | 2048x1152 | Free and unlimited, exact palette, no text artefacts. Draws stadium, pitch and diagram motifs well; cannot depict an arbitrary office scene or a specific person. Use it for diagrams and for work that must not spend Neurons. |
+
+Two rules follow from this:
+
+1. A model that cannot draw widescreen is not usable for a 16:9 channel, however
+   good its square output looks.
+2. A brief must never name a brand mark. Asking for "a tablet showing the
+   Clearlake Capital logo" gets a crest drawn with a misspelt name under it, and
+   the studio cannot license the mark anyway. Briefs are rewritten to the plain
+   object that carries it, and an inspector that sees a crest rejects the image
+   as a critical defect regardless of its score.

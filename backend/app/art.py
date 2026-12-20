@@ -7,6 +7,8 @@ See ``docs/ART_DIRECTION.md`` for the human-facing version of this document.
 
 from __future__ import annotations
 
+import re
+
 from typing import Any
 
 PALETTE = {
@@ -128,6 +130,45 @@ STYLE_CLAUSE = (
 )
 
 
+# A storyboard that says "a tablet showing the Clearlake Capital logo" hands the
+# image model a brand mark and a word to misspell, and the studio can license
+# neither. The mark is rewritten to the plain object that carries it.
+# Marks the studio cannot license, and lettering an image model can only misspell.
+_MARK_WORDS = r"(?:logo|crest|badge|emblem|wordmark|watermark|headline|slogan|banner text)"
+_MARK_PHRASE = re.compile(
+    rf"\b(?:the\s+)?(?:[\w'&.-]+\s+){{0,3}}{_MARK_WORDS}s?\b", re.I
+)
+_MARK_CONTEXT = (
+    (re.compile(r"\b(screen|tablet|phone|monitor|display|board|television|tv)\b", re.I), "a blank screen"),
+    (re.compile(r"\b(shirt|kit|jersey|strip)\b", re.I), "a plain shirt"),
+    (re.compile(r"\b(newspaper|paper|programme|program|magazine)\b", re.I), "a plain page"),
+)
+
+
+def strip_brand_marks(text: str) -> str:
+    """Rewrite requests for logos, crests and lettering into plain objects.
+
+    The mark is named after whatever carries it — a screen, a shirt, a page — so
+    the sentence still reads as English once the brand is gone.
+    """
+    cleaned = text or ""
+    if not _MARK_PHRASE.search(cleaned):
+        return " ".join(cleaned.split())
+    replacement = "a plain surface"
+    for pattern, phrase in _MARK_CONTEXT:
+        if pattern.search(cleaned):
+            replacement = phrase
+            break
+    cleaned = _MARK_PHRASE.sub(replacement, cleaned)
+    if replacement == "a plain shirt":
+        # "a plain shirt on a blue shirt" is not a sentence.
+        cleaned = re.sub(r"\s+on\s+(?:a|the)\s+[\w-]+\s+shirt", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"\b(?:a|an|the)\s+(?:a|an)\b", lambda m: m.group(0).split()[0], cleaned, flags=re.I)
+    cleaned = re.sub(r"\s+([.,;])", r"\1", cleaned)
+    cleaned = re.sub(r"\.\s*\.", ".", cleaned)
+    return " ".join(cleaned.split())
+
+
 def _clip(value: Any, limit: int) -> str:
     text = " ".join(str(value or "").split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
@@ -148,13 +189,15 @@ def build_illustration_prompt(
     leads, style follows in one sentence, and the scene brief is clipped rather than
     pasted whole.
     """
-    subject = _clip(scene.get("illustration_prompt") or scene.get("visual_description"), 420)
+    subject = _clip(
+        strip_brand_marks(scene.get("illustration_prompt") or scene.get("visual_description")), 420
+    )
     setting = _clip(scene.get("background"), 60)
     brief = shot_brief(scene.get("background"))
     parts = [f"{brief[0].upper() + brief[1:]}."] if brief else []
     parts.append(f"{subject}.")
 
-    beat = _clip(scene.get("visual_description"), 160)
+    beat = _clip(strip_brand_marks(scene.get("visual_description")), 160)
     if beat and beat.lower() not in subject.lower():
         parts.append(f"Shows: {beat}.")
 
@@ -244,8 +287,13 @@ character inconsistency, unusable dimensions, watermarks, brand marks, or text t
 damages the composition — a headline or slogan over the subject, legible words that
 contradict the scene, a large text block covering important detail.
 
-Incidental marks are not critical defects: a small number on a shirt, a crest-sized
-smudge, faint gibberish on a chart or a screen in the background. Report them in
+A club crest, sponsor wordmark, company logo or broadcast ident is a critical defect
+however small it is drawn: the studio cannot license it, and the model renders the
+name beside it as broken letters. Record it in critical_defects as
+"brand mark: <what you see>". Never treat a crest as an incidental smudge.
+
+Incidental marks are not critical defects: a small shirt number, faint gibberish on a
+chart or a screen in the background. Report them in
 text_artifacts and set text_artifact_severity to "minor" so the artwork is deducted
 for, not thrown away; use "major" only when the marks are large, legible and part of
 the composition, and "none" when the frame is clean. Reward what the scene asked

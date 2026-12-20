@@ -48,12 +48,29 @@ PROMPT_LIMIT = 2048
 # allowed"). The schemas are not uniform and they change, so this table is a
 # starting point rather than the truth: `_negotiate_params` drops whatever the
 # model complains about and remembers the answer for the rest of the process.
-_SIZED_MODELS = ("stable-diffusion", "sdxl", "dreamshaper", "lightning")
+_SIZED_MODELS = ("stable-diffusion", "sdxl", "dreamshaper", "lightning", "flux-2", "leonardo")
+# Only these two draw a clean 1280x720. SDXL and its relatives were trained on
+# fixed buckets and 1280x720 is not one of them, so they keep 1024x576.
+_WIDE_NATIVE_MODELS = ("flux-2", "leonardo")
 _MULTIPART_MODELS = ("flux-2",)
+
+# Flux 1 schnell is distilled for four steps. The Flux 2 and Leonardo models are
+# not, and at four steps they return soft, unfinished frames, so each family gets
+# the step count it was trained for rather than one number for all of them.
+_STEPS_FOR_MODEL: tuple[tuple[str, int], ...] = (
+    ("flux-1-schnell", 4),
+    ("flux-2", 28),
+    ("leonardo", 25),
+    ("lightning", 4),
+)
 
 # Parameters a model family is documented to accept, beyond `prompt`.
 _FAMILY_PARAMS: dict[str, set[str]] = {
     "flux-1": {"steps"},
+    # Flux 2 and Leonardo take a true aspect ratio, so a 16:9 scene is drawn wide
+    # instead of being cropped out of a square.
+    "flux-2": {"width", "height", "steps"},
+    "leonardo": {"width", "height", "num_steps"},
     "stable-diffusion": {"width", "height", "num_steps"},
     "sdxl": {"width", "height", "num_steps"},
     "dreamshaper": {"width", "height", "num_steps"},
@@ -234,15 +251,16 @@ class CloudflareImageProvider(ImageProvider):
         acceptable; doing it per scene is not, so the accepted set is cached.
         """
         allowed = _family_params(model)
-        width, height = _size_for(aspect_ratio)
+        width, height = _size_for(aspect_ratio, model)
+        steps = _steps_for(model, self.config.steps)
         sent: set[str] = set()
 
         for _ in range(3):
             fields: dict[str, Any] = {}
             if "steps" in allowed:
-                fields["steps"] = self.config.steps
+                fields["steps"] = steps
             if "num_steps" in allowed:
-                fields["num_steps"] = self.config.steps
+                fields["num_steps"] = steps
             if _is_sized(model):
                 if "width" in allowed:
                     fields["width"] = width
@@ -279,12 +297,27 @@ class CloudflareImageProvider(ImageProvider):
         return response, sent
 
 
-def _size_for(aspect_ratio: str) -> tuple[int, int]:
+def _steps_for(model: str, configured: int) -> int:
+    """The step count for this family, unless the operator asked for more."""
+    for marker, steps in _STEPS_FOR_MODEL:
+        if marker in model:
+            return max(configured, steps)
+    return configured
+
+
+def _size_for(aspect_ratio: str, model: str = "") -> tuple[int, int]:
+    """Frame size for the aspect ratio, at the resolution the family draws at.
+
+    A square-only family ignores this and returns 1024x1024; the renderer crops it.
+    The sized families are asked for 16:9 directly, which is the difference between
+    a composed widescreen frame and a square one with its top and bottom cut off.
+    """
+    wide = any(marker in model for marker in _WIDE_NATIVE_MODELS)
     if aspect_ratio == "9:16":
-        return 576, 1024
+        return (720, 1280) if wide else (576, 1024)
     if aspect_ratio == "1:1":
         return 1024, 1024
-    return 1024, 576
+    return (1280, 720) if wide else (1024, 576)
 
 
 def _retry_delay(response: httpx.Response, default: float = 25.0) -> float:

@@ -66,7 +66,7 @@ def test_gemini_mode_with_cloudflare_images_is_the_production_target(env, monkey
     assert bundle.image.name == "cloudflare"
     assert bundle.is_simulated is False
     status = provider_status()
-    assert status["models"]["image"] == "@cf/black-forest-labs/flux-1-schnell"
+    assert status["models"]["image"] == "@cf/black-forest-labs/flux-2-klein-9b"
     assert status["cloudflare_configured"] is True
 
 

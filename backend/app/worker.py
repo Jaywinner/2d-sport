@@ -36,6 +36,17 @@ def _handle_signal(signum: int, _frame: Any) -> None:
     _running = False
 
 
+def _next_provider_reset(now: datetime | None = None) -> datetime:
+    """The next daily allowance reset, a few minutes past midnight UTC.
+
+    Workers AI and Gemini both meter by the UTC day. The margin covers the gap
+    between the clock turning over and the provider releasing the counter.
+    """
+    now = now or datetime.now(timezone.utc)
+    tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
+    return tomorrow
+
+
 def process_job(job: dict[str, Any]) -> None:
     settings = get_settings()
     with connect() as conn:
@@ -77,6 +88,39 @@ def process_job(job: dict[str, Any]) -> None:
                     (job["id"], job["episode_id"], "warn", f"Deferred: {exc}", iso()),
                 )
                 log.warning("Job %s deferred until %s: %s", job["id"], resume_at, exc)
+                return
+            if exc.reason == "quota":
+                # The provider's own free allowance is spent, not the studio's. It
+                # resets on a daily boundary, so park the job and let it resume by
+                # itself: the operator should not have to remember to press retry
+                # while their laptop is off. Credentials are the opposite case and
+                # stay blocked, because no amount of waiting fixes a wrong key.
+                resume_at = _next_provider_reset()
+                jobs.defer_job(conn, job["id"], iso(resume_at), str(exc))
+                conn.execute(
+                    "UPDATE episodes SET status='QUEUED', error=?, stage_detail=?, updated_at=? "
+                    "WHERE id=?",
+                    (
+                        str(exc)[:2000],
+                        f"Waiting for the provider allowance to reset at "
+                        f"{resume_at.strftime('%Y-%m-%d %H:%M UTC')}",
+                        iso(),
+                        job["episode_id"],
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO job_events(job_id, episode_id, level, message, created_at) "
+                    "VALUES(?,?,?,?,?)",
+                    (
+                        job["id"],
+                        job["episode_id"],
+                        "warn",
+                        f"Provider quota spent; resuming at "
+                        f"{resume_at.strftime('%Y-%m-%d %H:%M UTC')}",
+                        iso(),
+                    ),
+                )
+                log.warning("Job %s waiting for provider quota reset at %s", job["id"], resume_at)
                 return
             jobs.finish_job(conn, job["id"], "BLOCKED", str(exc))
             conn.execute(

@@ -416,9 +416,12 @@ def create_episode(
     if not _episode_limiter.allow(_client_ip(request)):
         raise HTTPException(status_code=429, detail="Episode creation rate limit reached")
     with connect() as conn:
+        # A rejected episode is finished work the operator turned down, so it must
+        # not lock the topic. A paused or running one must, or a double tap starts
+        # two productions of the same story.
         duplicate = conn.execute(
             "SELECT id FROM episodes WHERE topic=? AND status NOT IN ('COMPLETED','FAILED','APPROVED') "
-            "AND deleted_at IS NULL",
+            "AND COALESCE(approval_status,'') != 'REJECTED' AND deleted_at IS NULL",
             (payload.topic.strip(),),
         ).fetchone()
         if duplicate:
