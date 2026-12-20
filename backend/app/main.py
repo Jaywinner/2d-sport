@@ -231,6 +231,14 @@ class ReviewRequest(BaseModel):
 
 
 _SETTING_VALUE = re.compile(r"^[A-Za-z0-9._:\-]+$")
+# Model identifiers are vendor paths, not plain tokens: "@cf/black-forest-labs/
+# flux-1-schnell", "gemini-2.5-flash". The slash and at-sign are part of the name,
+# so they are allowed here and nowhere else. Traversal sequences are still refused.
+_MODEL_VALUE = re.compile(r"^[A-Za-z0-9@._:+/-]{1,120}$")
+
+
+def _setting_pattern(key: str) -> re.Pattern[str]:
+    return _MODEL_VALUE if key.endswith("_model") else _SETTING_VALUE
 
 
 def _clean_api_key(raw: str) -> str:
@@ -927,8 +935,18 @@ def update_provider_settings(
         value = getattr(payload, key)
         if value is not None:
             value = value.strip()
-            if value and not _SETTING_VALUE.match(value):
-                raise HTTPException(status_code=422, detail=f"Invalid value for {key}")
+            if value and (".." in value or not _setting_pattern(key).match(value)):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Invalid value for {key}. "
+                        + (
+                            "Model names may contain letters, digits, and @ . : + - _ /"
+                            if key.endswith("_model")
+                            else "Use letters, digits, and . : - _ only"
+                        )
+                    ),
+                )
             changes[key] = value or None
 
     api_key = _clean_api_key(payload.gemini_api_key or "")

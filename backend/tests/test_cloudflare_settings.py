@@ -230,3 +230,50 @@ def test_switching_the_image_provider_back_to_gemini_drops_cloudflare(env, clien
     signed.put("/api/admin/providers", json={"image_provider": "gemini"})
     reset_provider_cache()
     assert get_providers().image.name == "gemini"
+
+
+def test_the_real_model_name_can_be_saved(env, client, db):
+    """The first live save failed here: "@cf/..." is a vendor path, not a token.
+
+    The generic settings pattern refused the slash and the at-sign, so the whole
+    save — account ID and token included — was rejected with 422.
+    """
+    signed = _signed_in(client)
+    for model in (
+        "@cf/black-forest-labs/flux-1-schnell",
+        "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+    ):
+        saved = signed.put(
+            "/api/admin/providers",
+            json={"cloudflare_image_model": model, "image_provider": "cloudflare"},
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["settings"]["cloudflare"]["model"] == model
+        assert saved.json()["settings"]["cloudflare"]["model_source"] == "dashboard"
+
+
+def test_a_model_name_cannot_smuggle_a_path_or_a_space(env, client, db):
+    signed = _signed_in(client)
+    for model in ("../etc/passwd", "bad model", "@cf/x;rm -rf /", "@cf/x\nrm"):
+        response = signed.put("/api/admin/providers", json={"cloudflare_image_model": model})
+        assert response.status_code == 422, (model, response.text)
+        assert "Invalid value for cloudflare_image_model" in response.text
+
+
+def test_a_saved_model_reaches_the_provider(env, client, db):
+    from app.providers import get_providers, reset_provider_cache
+
+    signed = _signed_in(client)
+    signed.put(
+        "/api/admin/providers",
+        json={
+            "cloudflare_account_id": ACCOUNT,
+            "cloudflare_api_token": "cf-token-abcdefghijklmnopqrstuvwxyz0123456789",
+            "cloudflare_image_model": "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+            "image_provider": "cloudflare",
+        },
+    )
+    reset_provider_cache()
+    assert get_providers().image.config.model == (
+        "@cf/stabilityai/stable-diffusion-xl-base-1.0"
+    )

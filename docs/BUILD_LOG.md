@@ -829,3 +829,15 @@ truthfully rather than a format complaint.
   on *Storage & system → Illustrations*. The free plan includes 10,000 Neurons per
   day and needs no payment method. Until they arrive the studio draws with the
   vector illustrator, which is free but diagrams rather than painted scenes.
+
+**Fix after the first live Cloudflare save**
+
+The operator's token verified against Cloudflare (1392 ms, Workers AI reachable for
+account `e1ab82428fbbfbf59db57a46ffb177a0`), but *Save & use Cloudflare* answered
+`422 Invalid value for cloudflare_image_model`. The generic settings pattern
+(`^[A-Za-z0-9._:-]+$`) is right for provider names and account IDs and wrong for
+model identifiers, which are vendor paths: `@cf/black-forest-labs/flux-1-schnell`.
+Model fields now validate against a dedicated pattern that admits `@ . : + - _ /`
+and still refuses whitespace, `;`, and `..`. Three tests cover it: the real model
+names save, traversal and spaces are refused, and a saved model reaches the
+provider. Backend suite: **153 passed, 1 skipped**.
