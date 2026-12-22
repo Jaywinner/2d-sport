@@ -133,6 +133,8 @@ def build_render_plan(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str,
                     scene.tactical_diagram.model_dump() if scene.tactical_diagram else None
                 ),
                 "illustration_id": illustration["id"],
+                # The renderer caps crops by this, so it must travel with the plan.
+                "image_width": illustration.get("width"),
             }
         )
     return {
@@ -195,6 +197,7 @@ def render_episode(ctx: StageContext, storyboard: StoryboardDoc) -> dict[str, An
                     "beats": scene.get("beats", 1),
                     "shots": scene.get("shots", []),
                     "cues": scene.get("cues", []),
+                    "imageWidth": scene.get("image_width"),
                     "onScreenText": scene["on_screen_text"],
                     "tacticalDiagram": scene["tactical_diagram"],
                     "narration": scene["narration"],

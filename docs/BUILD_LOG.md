@@ -1111,3 +1111,28 @@ Tests: `tests/test_shots.py` covers sentence splitting (abbreviations, years), s
 bounds, framing variety, single-shot scenes, cue timing and cue text. Two bugs were
 caught by those tests: a year ending a sentence was treated as a decimal, and a short
 opening sentence produced a 1.6 s flash cut.
+
+### Correction: the first cut was mush, and it jolted
+
+The first version of the cut list zoomed 1280x720 artwork to 1.6x inside a 1920 frame,
+which is a 2.5x upscale. It looked like a broken zoom rather than a cut. Three fixes:
+
+- **Crops are capped by the artwork's own resolution.** A shot may add at most 1.8x
+  total upscale, so a 1280px illustration tops out around 1.2x. The renderer takes
+  `imageWidth` with the plan and clamps every framing against it.
+- **Cuts dip through the page colour** for a fifth of a second instead of jumping. Two
+  crops of one drawing cut together read as a mistake; the dip reads as an edit.
+- **Panel shots.** A sentence set beside the artwork at 62% width, with the image
+  scaled down rather than up. Costs no sharpness, and the layout change is a real
+  visual event rather than a nudge. Tactical arrows are suppressed on panel shots so
+  they never draw across the text panel.
+
+Short scenes now get a second shot too (anything six seconds or longer), and the
+scene counter and duplicated episode title were removed from the frame: the chrome was
+reading as template furniture rather than editorial design.
+
+Not fixed, and not fixable in the renderer: the image model returns 1280x720, so a
+close-up has no more detail to show. Real variety needs more illustrations per scene.
+The pipeline still generates one per scene; `plan_shots` already carries the sentence
+for each shot, so per-shot prompts are the next step once an image provider is
+configured.

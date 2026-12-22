@@ -27,7 +27,7 @@ MAX_SHOT_SECONDS = 9.0
 
 # Framings the renderer knows how to build. They are all crops of one illustration,
 # so the artwork never changes, only what we are looking at.
-FRAMINGS = ("wide", "push", "detail_a", "detail_b", "top")
+FRAMINGS = ("wide", "push", "panel_right", "detail_a", "panel_left")
 
 _ABBREVIATIONS = ("mr", "mrs", "dr", "st", "vs", "no", "e.g", "i.e", "fc")
 
@@ -87,6 +87,14 @@ def plan_shots(narration: str, duration: float, camera: str = "slow_push_in") ->
             count += 1
         for index in range(count):
             shots.append({"text": text, "length": length / count, "index": index})
+
+    # A scene longer than a handful of seconds gets a second shot even when its
+    # narration is one sentence, otherwise it sits on a single frame.
+    if len(shots) == 1 and duration >= 6.0:
+        shots = [
+            {"text": shots[0]["text"], "length": duration / 2, "index": 0},
+            {"text": shots[0]["text"], "length": duration / 2, "index": 1},
+        ]
 
     total = sum(shot["length"] for shot in shots) or duration
     scale = duration / total

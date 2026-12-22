@@ -94,43 +94,6 @@ export const Episode: React.FC<EpisodeProps> = ({
           <div style={{width: 10, height: 10, backgroundColor: tokens.accent}} />
           {brand}
         </div>
-        <div
-          style={{
-            position: 'absolute',
-            left: 56,
-            bottom: 34,
-            opacity: showChrome ? 0.72 : 0,
-            fontFamily: tokens.fontFamily,
-            fontSize: 20,
-            letterSpacing: 2,
-            color: tokens.text,
-            maxWidth: '55%',
-            overflow: 'hidden',
-            whiteSpace: 'nowrap',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {title}
-        </div>
-        {dryRun ? (
-          <div
-            style={{
-              position: 'absolute',
-              right: 56,
-              top: 44,
-              padding: '10px 18px',
-              backgroundColor: 'rgba(43,43,43,0.78)',
-              border: `2px solid ${tokens.accent}`,
-              color: tokens.text,
-              fontFamily: tokens.fontFamily,
-              fontSize: 18,
-              letterSpacing: 2,
-              textTransform: 'uppercase',
-            }}
-          >
-            Development dry run
-          </div>
-        ) : null}
       </AbsoluteFill>
     </AbsoluteFill>
   );

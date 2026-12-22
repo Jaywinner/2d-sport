@@ -9,7 +9,15 @@ import {
 } from 'remotion';
 import {TacticalOverlay} from './TacticalOverlay';
 import {GRAIN_URL, tokensFor} from './style';
-import {CueCards, TacticalMotion, framingTransform, shotAt, type Cue, type Shot} from './Cues';
+import {
+  CueCards,
+  TacticalMotion,
+  framingTransform,
+  isPanel,
+  shotAt,
+  type Cue,
+  type Shot,
+} from './Cues';
 
 export type SceneProps = {
   sceneId: string;
@@ -25,6 +33,8 @@ export type SceneProps = {
   style?: string;
   shots?: Shot[];
   cues?: Cue[];
+  imageWidth?: number;
+  imageHeight?: number;
 };
 
 type Palette = {
@@ -95,6 +105,7 @@ export const Scene: React.FC<SceneComponentProps> = ({
   style,
   shots,
   cues,
+  imageWidth,
 }) => {
   const tokens = tokensFor(style);
   const frame = useCurrentFrame();
@@ -104,10 +115,34 @@ export const Scene: React.FC<SceneComponentProps> = ({
 
   // The narration decides the cut: each sentence gets its own framing, so the picture
   // changes when the voice moves on instead of holding one image for the whole scene.
+  // A crop is an upscale. 1280px artwork in a 1920px frame is already stretched 1.5x,
+  // so a shot may only add a little on top of that before it reads as mush.
+  const maxScale = imageWidth ? Math.min(4, Math.max(1, (1.8 * imageWidth) / 1920)) : 4;
   const current = shotAt(shots, seconds);
   const transform = current
-    ? framingTransform(current.shot.framing, current.progress)
+    ? framingTransform(current.shot.framing, current.progress, maxScale)
     : cameraTransform(camera, progress, beats);
+
+  // A hard cut between two crops of one drawing reads as a jolt. Each cut dips through
+  // the page colour for a fifth of a second, which reads as an edit rather than a jump.
+  const cutDip = (shots ?? []).reduce((worst, shot) => {
+    const distance = Math.abs(seconds - shot.start_sec);
+    if (shot.start_sec <= 0) return worst;
+    const dip = distance < 0.18 ? 1 - distance / 0.18 : 0;
+    return Math.max(worst, dip);
+  }, 0);
+  const panelSide = current && isPanel(current.shot.framing)
+    ? current.shot.framing === 'panel_right'
+      ? 'right'
+      : 'left'
+    : null;
+  const panelQuote = (() => {
+    const raw = (current?.shot.text ?? '').replace(/\s+/g, ' ').trim();
+    if (raw.length <= 110) return raw;
+    const cut = raw.slice(0, 110);
+    const stop = cut.lastIndexOf(' ');
+    return `${cut.slice(0, stop > 60 ? stop : 110)}…`;
+  })();
   const termActive = Boolean(
     cues?.some((cue) => cue.kind === 'term' && seconds >= cue.at_sec && seconds <= cue.at_sec + 2.8)
   );
@@ -129,17 +164,72 @@ export const Scene: React.FC<SceneComponentProps> = ({
   return (
     <AbsoluteFill style={{backgroundColor: tokens.background, opacity}}>
       <AbsoluteFill style={{overflow: 'hidden'}}>
-        <Img
-          src={imageUrl}
-          style={{
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            filter: tokens.imageFilter,
-            transform,
-          }}
-        />
+        {panelSide ? (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: panelSide === 'right' ? 'row' : 'row-reverse',
+              width: '100%',
+              height: '100%',
+            }}
+          >
+            <div style={{width: '62%', height: '100%', overflow: 'hidden', minWidth: 0}}>
+              <Img
+                src={imageUrl}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  filter: tokens.imageFilter,
+                  transform,
+                }}
+              />
+            </div>
+            <div
+              style={{
+                width: '38%',
+                height: '100%',
+                boxSizing: 'border-box',
+                minWidth: 0,
+                backgroundColor: tokens.background,
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                padding: '0 56px',
+                gap: 26,
+              }}
+            >
+              <div style={{width: 72, height: 8, backgroundColor: tokens.accent}} />
+              <div
+                style={{
+                  fontFamily: tokens.fontFamily,
+                  fontSize: 40,
+                  lineHeight: 1.35,
+                  color: tokens.text,
+                  fontWeight: 400,
+                }}
+              >
+                {panelQuote}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <Img
+            src={imageUrl}
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              filter: tokens.imageFilter,
+              transform,
+            }}
+          />
+        )}
       </AbsoluteFill>
+
+      {cutDip > 0 ? (
+        <AbsoluteFill style={{backgroundColor: tokens.background, opacity: cutDip * 0.85}} />
+      ) : null}
 
       {/* Soft editorial scrims keep type legible without hiding the artwork. */}
       <AbsoluteFill style={{background: tokens.scrim}} />
@@ -183,7 +273,11 @@ export const Scene: React.FC<SceneComponentProps> = ({
         </div>
       ) : null}
 
-      <TacticalMotion active={termActive} seconds={seconds} accent={tokens.accent} />
+      <TacticalMotion
+        active={termActive && !panelSide}
+        seconds={seconds}
+        accent={tokens.accent}
+      />
       <CueCards cues={cues} seconds={seconds} style={style} />
 
       {isDiagramScene ? (
@@ -227,18 +321,6 @@ export const Scene: React.FC<SceneComponentProps> = ({
           }}
         >
           {title}
-        </div>
-        <div
-          style={{
-            marginTop: 16,
-            fontFamily: tokens.fontFamily,
-            fontSize: 22,
-            letterSpacing: 3,
-            textTransform: 'uppercase',
-            color: tokens.accent,
-          }}
-        >
-          {brand} · scene {index + 1}/{total}
         </div>
       </div>
 

@@ -17,7 +17,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-WIDTH, HEIGHT = 2048, 1152
+WIDTH, HEIGHT = 3072, 1728
 S = 2
 W, H = WIDTH * S, HEIGHT * S
 

@@ -27,12 +27,17 @@ type Framing = {
 
 // Every framing is a crop of the same illustration, so the picture changes without
 // new artwork: the cut lands on the sentence boundary, the drift keeps it alive.
+// Panel shots are the exception: they set the sentence beside the art instead of
+// cropping into it, which costs no sharpness and reads as a deliberate edit.
+export const isPanel = (framing: string): boolean => framing.startsWith('panel_');
 const FRAMINGS: Record<string, Framing> = {
-  wide: {scale: [1.0, 1.03], x: [0, 0], y: [0, -0.5]},
-  push: {scale: [1.16, 1.27], x: [0, 1.0], y: [0, -1.0]},
-  detail_a: {scale: [1.52, 1.58], x: [-7, -5.4], y: [-3, -1.6]},
-  detail_b: {scale: [1.58, 1.65], x: [7, 5.4], y: [-1.5, 0]},
-  top: {scale: [1.36, 1.43], x: [0, 0.6], y: [-9, -7]},
+  wide: {scale: [1.0, 1.04], x: [0, 0], y: [0, -0.4]},
+  panel_right: {scale: [1.0, 1.03], x: [0, 0], y: [0, 0]},
+  panel_left: {scale: [1.0, 1.03], x: [0, 0], y: [0, 0]},
+  push: {scale: [1.08, 1.16], x: [0, 0.7], y: [0, -0.7]},
+  detail_a: {scale: [1.14, 1.2], x: [-4, -3], y: [-2, -1]},
+  detail_b: {scale: [1.16, 1.2], x: [4, 3], y: [-1, 0]},
+  top: {scale: [1.12, 1.18], x: [0, 0.4], y: [-5, -4]},
 };
 
 export const shotAt = (shots: Shot[] | undefined, seconds: number): {shot: Shot; progress: number} | null => {
@@ -46,9 +51,13 @@ export const shotAt = (shots: Shot[] | undefined, seconds: number): {shot: Shot;
   return {shot, progress};
 };
 
-export const framingTransform = (framing: string, progress: number): string => {
+// A crop cannot invent detail. `maxScale` is the widest crop the source image can
+// take before it is being upscaled past its own resolution, so a 1280px illustration
+// is never pushed to 2.5x just to make a cut.
+export const framingTransform = (framing: string, progress: number, maxScale = 4): string => {
   const spec = FRAMINGS[framing] ?? FRAMINGS.wide;
-  const scale = interpolate(progress, [0, 1], spec.scale);
+  const limit = Math.max(1, maxScale);
+  const scale = Math.min(limit, interpolate(progress, [0, 1], spec.scale));
   const x = interpolate(progress, [0, 1], spec.x);
   const y = interpolate(progress, [0, 1], spec.y);
   return `scale(${scale}) translate(${x}%, ${y}%)`;
